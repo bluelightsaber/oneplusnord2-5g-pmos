@@ -1,0 +1,137 @@
+From b225cae956ef9f9a110ad7099cbe35d0b9752417 Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 17:02:52 +0100
+Subject: [PATCH 18/25] arm64: dts: mediatek: mt6893-lvts: hardware thermal
+ reset at 117 C, GPU cooling
+
+Use the MT6893 LVTS compatibles with the TOPRGU phandle and the vendor's
+117 C reset threshold. Give panfrost an OPP table from 150 MHz to the
+350 MHz the bootloader leaves (frequency only: the GPU rail is not
+controlled, so nothing above the boot rate) and map both GPU zones to it
+with an 85 C passive trip.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi | 62 ++++++++++++++++++-
+ 1 file changed, 60 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi b/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
+index 3900d9249..e31e8725f 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
+@@ -6,6 +6,9 @@
+  * drivers/misc/mediatek/thermal/mt6893/src/mtk_lvts_tc.c), so the mainline
+  * mt8192 LVTS data is reused. CPU zones throttle through the MCUPM cpufreq
+  * driver (passive trip at 75 C, 100 ms passive polling); every zone keeps a 'hot' trip at 115 C.
++ * The MT6893 compatibles add the vendor hardware thermal reset (TOPRGU, 117 C like the vendor
++ * TZCPU trip 0) and filtered mode on the AP domain. The GPU throttles through panfrost devfreq
++ * (frequency only, at the bootloader's voltage: no OPP above the 350 MHz it boots with).
+  */
+ 
+ #include <dt-bindings/thermal/mediatek,lvts-thermal.h>
+@@ -25,7 +28,9 @@ lvts_e_data1: data1@1c0 {
+ 	};
+ 
+ 	lvts_ap: thermal-sensor@1100b000 {
+-		compatible = "mediatek,mt8192-lvts-ap";
++		compatible = "mediatek,mt6893-lvts-ap", "mediatek,mt8192-lvts-ap";
++		mediatek,toprgu = <&toprgu>;
++		mediatek,hw-reset-temp-millicelsius = <117000>;
+ 		reg = <0x0 0x1100b000 0x0 0xc00>;
+ 		interrupts = <0x00 0xa9 0x04>;
+ 		clocks = <&infracfg_ao CLK_INFRA_AO_THERM>;
+@@ -35,7 +40,9 @@ lvts_ap: thermal-sensor@1100b000 {
+ 	};
+ 
+ 	lvts_mcu: thermal-sensor@11278000 {
+-		compatible = "mediatek,mt8192-lvts-mcu";
++		compatible = "mediatek,mt6893-lvts-mcu", "mediatek,mt8192-lvts-mcu";
++		mediatek,toprgu = <&toprgu>;
++		mediatek,hw-reset-temp-millicelsius = <117000>;
+ 		reg = <0x0 0x11278000 0x0 0x1000>;
+ 		interrupts = <0x00 0xaa 0x04>;
+ 		clocks = <&infracfg_ao CLK_INFRA_AO_THERM>;
+@@ -356,12 +363,24 @@ gpu0-thermal {
+ 			polling-delay-passive = <250>;
+ 			thermal-sensors = <&lvts_ap MT8192_AP_GPU0>;
+ 			trips {
++				gpu0_alert: trip-alert {
++					temperature = <85000>;
++					hysteresis = <2000>;
++					type = "passive";
++				};
+ 				gpu0_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
+ 			};
++
++			cooling-maps {
++				map0 {
++					trip = <&gpu0_alert>;
++					cooling-device = <&mali THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++				};
++			};
+ 		};
+ 
+ 		gpu1-thermal {
+@@ -369,12 +388,24 @@ gpu1-thermal {
+ 			polling-delay-passive = <250>;
+ 			thermal-sensors = <&lvts_ap MT8192_AP_GPU1>;
+ 			trips {
++				gpu1_alert: trip-alert {
++					temperature = <85000>;
++					hysteresis = <2000>;
++					type = "passive";
++				};
+ 				gpu1_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
+ 			};
++
++			cooling-maps {
++				map0 {
++					trip = <&gpu1_alert>;
++					cooling-device = <&mali THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++				};
++			};
+ 		};
+ 
+ 		infra-thermal {
+@@ -475,3 +506,30 @@ &cpu6 {
+ &cpu7 {
+ 	#cooling-cells = <2>;
+ };
++
++&mali {
++	operating-points-v2 = <&gpu_opp_table>;
++	#cooling-cells = <2>;
++};
++
++/ {
++	gpu_opp_table: opp-table-gpu {
++		compatible = "operating-points-v2";
++
++		opp-150000000 {
++			opp-hz = /bits/ 64 <150000000>;
++		};
++		opp-200000000 {
++			opp-hz = /bits/ 64 <200000000>;
++		};
++		opp-250000000 {
++			opp-hz = /bits/ 64 <250000000>;
++		};
++		opp-300000000 {
++			opp-hz = /bits/ 64 <300000000>;
++		};
++		opp-350000000 {
++			opp-hz = /bits/ 64 <350000000>;
++		};
++	};
++};
+-- 
+2.53.0
+

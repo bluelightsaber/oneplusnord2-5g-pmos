@@ -1,0 +1,176 @@
+From 3ee0961a33a1586744c34035ee4a17e288ab97b5 Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Fri, 20 Nov 2026 05:34:41 +0100
+Subject: [PATCH 6/25] arm64: dts: mediatek: mt6893-lvts: make the 115 C trips
+ 'hot', not 'critical'
+
+With the mt8192 LVTS data some readings glitch on MT6893 (sporadic -260 C and at least one bogus jump
+above 115 C on cpu-l3 while the sensor read a steady 80 C), and a critical trip turned that glitch into
+an orderly power-off. Keep the trips for logging only until the readout is fixed; the hardware thermal
+protection programmed by the firmware is unaffected.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi | 34 +++++++++----------
+ 1 file changed, 17 insertions(+), 17 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi b/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
+index 4da5b52e9..c5c248ea1 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
+@@ -52,7 +52,7 @@ trips {
+ 				cpu_b0_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+@@ -65,7 +65,7 @@ trips {
+ 				cpu_b1_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+@@ -78,7 +78,7 @@ trips {
+ 				cpu_b2_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+@@ -91,7 +91,7 @@ trips {
+ 				cpu_b3_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+@@ -104,7 +104,7 @@ trips {
+ 				cpu_l0_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+@@ -117,7 +117,7 @@ trips {
+ 				cpu_l1_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+@@ -130,7 +130,7 @@ trips {
+ 				cpu_l2_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+@@ -143,7 +143,7 @@ trips {
+ 				cpu_l3_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+@@ -156,7 +156,7 @@ trips {
+ 				vpu0_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+@@ -169,7 +169,7 @@ trips {
+ 				vpu1_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+@@ -182,7 +182,7 @@ trips {
+ 				gpu0_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+@@ -195,7 +195,7 @@ trips {
+ 				gpu1_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+@@ -208,7 +208,7 @@ trips {
+ 				infra_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+@@ -221,7 +221,7 @@ trips {
+ 				cam_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+@@ -234,7 +234,7 @@ trips {
+ 				md0_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+@@ -247,7 +247,7 @@ trips {
+ 				md1_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+@@ -260,7 +260,7 @@ trips {
+ 				md2_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+-					type = "critical";
++					type = "hot";
+ 				};
+ 			};
+ 		};
+-- 
+2.53.0
+

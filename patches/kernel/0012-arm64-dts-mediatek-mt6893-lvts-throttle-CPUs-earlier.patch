@@ -1,0 +1,159 @@
+From 40e9ebe13d8d268a13cd9f3829f9c779054e84b2 Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 09:18:48 +0100
+Subject: [PATCH 12/25] arm64: dts: mediatek: mt6893-lvts: throttle CPUs
+ earlier and poll faster
+
+At full speed the A78 hot spot rises ~50 C within one second; with an 85 C trip and 1 s / 250 ms polling
+step_wise reacted after the zone was already above 100 C. Trip at 75 C, poll every 250 ms (100 ms while
+throttling), like the vendor kernel that bounces the big cores within seconds under all-core load.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi | 50 +++++++++----------
+ 1 file changed, 25 insertions(+), 25 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi b/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
+index 4104f4484..e8c991a63 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
+@@ -5,7 +5,7 @@
+  * 0x11c10000 + 0x1c0, same GIC SPIs 169/170, per the vendor 4.19 driver
+  * drivers/misc/mediatek/thermal/mt6893/src/mtk_lvts_tc.c), so the mainline
+  * mt8192 LVTS data is reused. CPU zones throttle through the MCUPM cpufreq
+- * driver (passive trip at 85 C); every zone keeps a 'hot' trip at 115 C.
++ * driver (passive trip at 75 C, 100 ms passive polling); every zone keeps a 'hot' trip at 115 C.
+  */
+ 
+ #include <dt-bindings/thermal/mediatek,lvts-thermal.h>
+@@ -46,12 +46,12 @@ lvts_mcu: thermal-sensor@11278000 {
+ 
+ 	thermal-zones {
+ 		cpu-b0-thermal {
+-			polling-delay = <1000>;
+-			polling-delay-passive = <250>;
++			polling-delay = <250>;
++			polling-delay-passive = <100>;
+ 			thermal-sensors = <&lvts_mcu MT8192_MCU_BIG_CPU0>;
+ 			trips {
+ 				cpu_b0_alert: trip-alert {
+-					temperature = <85000>;
++					temperature = <75000>;
+ 					hysteresis = <2000>;
+ 					type = "passive";
+ 				};
+@@ -72,12 +72,12 @@ map0 {
+ 		};
+ 
+ 		cpu-b1-thermal {
+-			polling-delay = <1000>;
+-			polling-delay-passive = <250>;
++			polling-delay = <250>;
++			polling-delay-passive = <100>;
+ 			thermal-sensors = <&lvts_mcu MT8192_MCU_BIG_CPU1>;
+ 			trips {
+ 				cpu_b1_alert: trip-alert {
+-					temperature = <85000>;
++					temperature = <75000>;
+ 					hysteresis = <2000>;
+ 					type = "passive";
+ 				};
+@@ -98,12 +98,12 @@ map0 {
+ 		};
+ 
+ 		cpu-b2-thermal {
+-			polling-delay = <1000>;
+-			polling-delay-passive = <250>;
++			polling-delay = <250>;
++			polling-delay-passive = <100>;
+ 			thermal-sensors = <&lvts_mcu MT8192_MCU_BIG_CPU2>;
+ 			trips {
+ 				cpu_b2_alert: trip-alert {
+-					temperature = <85000>;
++					temperature = <75000>;
+ 					hysteresis = <2000>;
+ 					type = "passive";
+ 				};
+@@ -124,12 +124,12 @@ map0 {
+ 		};
+ 
+ 		cpu-b3-thermal {
+-			polling-delay = <1000>;
+-			polling-delay-passive = <250>;
++			polling-delay = <250>;
++			polling-delay-passive = <100>;
+ 			thermal-sensors = <&lvts_mcu MT8192_MCU_BIG_CPU3>;
+ 			trips {
+ 				cpu_b3_alert: trip-alert {
+-					temperature = <85000>;
++					temperature = <75000>;
+ 					hysteresis = <2000>;
+ 					type = "passive";
+ 				};
+@@ -150,12 +150,12 @@ map0 {
+ 		};
+ 
+ 		cpu-l0-thermal {
+-			polling-delay = <1000>;
+-			polling-delay-passive = <250>;
++			polling-delay = <250>;
++			polling-delay-passive = <100>;
+ 			thermal-sensors = <&lvts_mcu MT8192_MCU_LITTLE_CPU0>;
+ 			trips {
+ 				cpu_l0_alert: trip-alert {
+-					temperature = <85000>;
++					temperature = <75000>;
+ 					hysteresis = <2000>;
+ 					type = "passive";
+ 				};
+@@ -175,12 +175,12 @@ map0 {
+ 		};
+ 
+ 		cpu-l1-thermal {
+-			polling-delay = <1000>;
+-			polling-delay-passive = <250>;
++			polling-delay = <250>;
++			polling-delay-passive = <100>;
+ 			thermal-sensors = <&lvts_mcu MT8192_MCU_LITTLE_CPU1>;
+ 			trips {
+ 				cpu_l1_alert: trip-alert {
+-					temperature = <85000>;
++					temperature = <75000>;
+ 					hysteresis = <2000>;
+ 					type = "passive";
+ 				};
+@@ -200,12 +200,12 @@ map0 {
+ 		};
+ 
+ 		cpu-l2-thermal {
+-			polling-delay = <1000>;
+-			polling-delay-passive = <250>;
++			polling-delay = <250>;
++			polling-delay-passive = <100>;
+ 			thermal-sensors = <&lvts_mcu MT8192_MCU_LITTLE_CPU2>;
+ 			trips {
+ 				cpu_l2_alert: trip-alert {
+-					temperature = <85000>;
++					temperature = <75000>;
+ 					hysteresis = <2000>;
+ 					type = "passive";
+ 				};
+@@ -225,12 +225,12 @@ map0 {
+ 		};
+ 
+ 		cpu-l3-thermal {
+-			polling-delay = <1000>;
+-			polling-delay-passive = <250>;
++			polling-delay = <250>;
++			polling-delay-passive = <100>;
+ 			thermal-sensors = <&lvts_mcu MT8192_MCU_LITTLE_CPU3>;
+ 			trips {
+ 				cpu_l3_alert: trip-alert {
+-					temperature = <85000>;
++					temperature = <75000>;
+ 					hysteresis = <2000>;
+ 					type = "passive";
+ 				};
+-- 
+2.53.0
+

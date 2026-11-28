@@ -1,0 +1,31 @@
+From 65e757139f7f8559be69d010cd6e95ebc5997de9 Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 22:00:35 +0100
+Subject: [PATCH 20/25] thermal: mediatek: lvts: parenthesise the TOPRGU mask
+ expressions
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/thermal/mediatek/lvts_thermal.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/thermal/mediatek/lvts_thermal.c b/drivers/thermal/mediatek/lvts_thermal.c
+index 30fc2a04e..82b926cfc 100644
+--- a/drivers/thermal/mediatek/lvts_thermal.c
++++ b/drivers/thermal/mediatek/lvts_thermal.c
+@@ -1536,10 +1536,10 @@ static void lvts_rgu_thermal_reset(void __iomem *rgu, bool on)
+ 	mode = readl(rgu + TOPRGU_REQ_MODE) & 0x00ffffff;
+ 	irq = readl(rgu + TOPRGU_REQ_IRQ_EN) & 0x00ffffff;
+ 	if (on) {
+-		writel(irq & ~TOPRGU_REQ_THERMAL | TOPRGU_REQ_IRQ_KEY, rgu + TOPRGU_REQ_IRQ_EN);
++		writel((irq & ~TOPRGU_REQ_THERMAL) | TOPRGU_REQ_IRQ_KEY, rgu + TOPRGU_REQ_IRQ_EN);
+ 		writel(mode | TOPRGU_REQ_THERMAL | TOPRGU_REQ_MODE_KEY, rgu + TOPRGU_REQ_MODE);
+ 	} else {
+-		writel(mode & ~TOPRGU_REQ_THERMAL | TOPRGU_REQ_MODE_KEY, rgu + TOPRGU_REQ_MODE);
++		writel((mode & ~TOPRGU_REQ_THERMAL) | TOPRGU_REQ_MODE_KEY, rgu + TOPRGU_REQ_MODE);
+ 	}
+ 	mutex_unlock(&lvts_rgu_lock);
+ }
+-- 
+2.53.0
+

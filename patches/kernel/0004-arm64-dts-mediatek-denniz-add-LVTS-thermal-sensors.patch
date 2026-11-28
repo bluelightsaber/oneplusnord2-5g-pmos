@@ -1,0 +1,306 @@
+From aab9d2b9fd231caf7b32c9993ea9551d7b9608fd Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Thu, 19 Nov 2026 12:29:30 +0100
+Subject: [PATCH 4/25] arm64: dts: mediatek: denniz: add LVTS thermal sensors
+
+The MT6893 LVTS block is the MT8192 one (controller offsets, sensors per
+controller, eFuse calibration layout at 0x1c0, interrupts), so describe it
+with the mt8192 compatibles: 17 SoC temperature sensors with a critical
+trip each. Until now nothing initialised LVTS at all.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi | 268 ++++++++++++++++++
+ .../dts/mediatek/mt6893-oneplus-denniz.dts    |   1 +
+ 2 files changed, 269 insertions(+)
+ create mode 100644 arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
+
+diff --git a/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi b/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
+new file mode 100644
+index 000000000..4da5b52e9
+--- /dev/null
++++ b/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
+@@ -0,0 +1,268 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * MT6893 LVTS thermal sensors. The block is the MT8192 one (same controller
++ * offsets and sensor count per controller, same eFuse calibration layout at
++ * 0x11c10000 + 0x1c0, same GIC SPIs 169/170, per the vendor 4.19 driver
++ * drivers/misc/mediatek/thermal/mt6893/src/mtk_lvts_tc.c), so the mainline
++ * mt8192 LVTS data is reused. No cooling devices yet (no cpufreq): only a
++ * critical trip per sensor.
++ */
++
++#include <dt-bindings/thermal/mediatek,lvts-thermal.h>
++#include <dt-bindings/clock/mediatek,mt6893-clk.h>
++
++/ {
++	efuse: efuse@11c10000 {
++		compatible = "mediatek,mt8192-efuse", "mediatek,efuse";
++		reg = <0x0 0x11c10000 0x0 0x1000>;
++		#address-cells = <1>;
++		#size-cells = <1>;
++
++		lvts_e_data1: data1@1c0 {
++			reg = <0x1c0 0x58>;
++		};
++	};
++
++	lvts_ap: thermal-sensor@1100b000 {
++		compatible = "mediatek,mt8192-lvts-ap";
++		reg = <0x0 0x1100b000 0x0 0xc00>;
++		interrupts = <0x00 0xa9 0x04>;
++		clocks = <&infracfg_ao CLK_INFRA_AO_THERM>;
++		nvmem-cells = <&lvts_e_data1>;
++		nvmem-cell-names = "lvts-calib-data-1";
++		#thermal-sensor-cells = <1>;
++	};
++
++	lvts_mcu: thermal-sensor@11278000 {
++		compatible = "mediatek,mt8192-lvts-mcu";
++		reg = <0x0 0x11278000 0x0 0x1000>;
++		interrupts = <0x00 0xaa 0x04>;
++		clocks = <&infracfg_ao CLK_INFRA_AO_THERM>;
++		nvmem-cells = <&lvts_e_data1>;
++		nvmem-cell-names = "lvts-calib-data-1";
++		#thermal-sensor-cells = <1>;
++	};
++
++	thermal-zones {
++		cpu-b0-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_mcu MT8192_MCU_BIG_CPU0>;
++			trips {
++				cpu_b0_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++
++		cpu-b1-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_mcu MT8192_MCU_BIG_CPU1>;
++			trips {
++				cpu_b1_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++
++		cpu-b2-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_mcu MT8192_MCU_BIG_CPU2>;
++			trips {
++				cpu_b2_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++
++		cpu-b3-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_mcu MT8192_MCU_BIG_CPU3>;
++			trips {
++				cpu_b3_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++
++		cpu-l0-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_mcu MT8192_MCU_LITTLE_CPU0>;
++			trips {
++				cpu_l0_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++
++		cpu-l1-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_mcu MT8192_MCU_LITTLE_CPU1>;
++			trips {
++				cpu_l1_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++
++		cpu-l2-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_mcu MT8192_MCU_LITTLE_CPU2>;
++			trips {
++				cpu_l2_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++
++		cpu-l3-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_mcu MT8192_MCU_LITTLE_CPU3>;
++			trips {
++				cpu_l3_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++
++		vpu0-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_ap MT8192_AP_VPU0>;
++			trips {
++				vpu0_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++
++		vpu1-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_ap MT8192_AP_VPU1>;
++			trips {
++				vpu1_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++
++		gpu0-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_ap MT8192_AP_GPU0>;
++			trips {
++				gpu0_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++
++		gpu1-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_ap MT8192_AP_GPU1>;
++			trips {
++				gpu1_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++
++		infra-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_ap MT8192_AP_INFRA>;
++			trips {
++				infra_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++
++		cam-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_ap MT8192_AP_CAM>;
++			trips {
++				cam_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++
++		md0-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_ap MT8192_AP_MD0>;
++			trips {
++				md0_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++
++		md1-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_ap MT8192_AP_MD1>;
++			trips {
++				md1_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++
++		md2-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&lvts_ap MT8192_AP_MD2>;
++			trips {
++				md2_crit: trip-crit {
++					temperature = <115000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++		};
++	};
++};
+diff --git a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+index 468c0ded3..c3678e5d8 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+@@ -9,6 +9,7 @@
+ /dts-v1/;
+ 
+ #include "mt6893.dtsi"
++#include "mt6893-lvts.dtsi"
+ 
+ / {
+ 	model = "OnePlus Nord 2 5G (denniz)";
+-- 
+2.53.0
+

@@ -1,0 +1,233 @@
+From af55192cf19b2f8c86f86195dbc7aa17cf20df26 Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 15:03:46 +0100
+Subject: [PATCH 14/25] arm64: dts: mediatek: denniz/mt6893-lvts: EEM window;
+ jump-start CPU throttling at 95 C
+
+Give the MCUPM cpufreq node the CPU EEM block. Add a 95 C passive trip to
+each CPU zone whose cooling map starts at state 6: under 5-core load the
+big cores still peaked at 120-123 C with the 75 C step_wise trip alone,
+which raises the state by one per 100 ms poll.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi | 76 +++++++++++++++++++
+ .../dts/mediatek/mt6893-oneplus-denniz.dts    |  7 +-
+ 2 files changed, 80 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi b/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
+index e8c991a63..3900d9249 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
+@@ -55,6 +55,11 @@ cpu_b0_alert: trip-alert {
+ 					hysteresis = <2000>;
+ 					type = "passive";
+ 				};
++				cpu_b0_hot: trip-hot {
++					temperature = <95000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
+ 				cpu_b0_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+@@ -68,6 +73,11 @@ map0 {
+ 					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+ 							 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ 				};
++				map1 {
++					trip = <&cpu_b0_hot>;
++					cooling-device = <&cpu4 6 THERMAL_NO_LIMIT>,
++							 <&cpu7 6 THERMAL_NO_LIMIT>;
++				};
+ 			};
+ 		};
+ 
+@@ -81,6 +91,11 @@ cpu_b1_alert: trip-alert {
+ 					hysteresis = <2000>;
+ 					type = "passive";
+ 				};
++				cpu_b1_hot: trip-hot {
++					temperature = <95000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
+ 				cpu_b1_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+@@ -94,6 +109,11 @@ map0 {
+ 					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+ 							 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ 				};
++				map1 {
++					trip = <&cpu_b1_hot>;
++					cooling-device = <&cpu4 6 THERMAL_NO_LIMIT>,
++							 <&cpu7 6 THERMAL_NO_LIMIT>;
++				};
+ 			};
+ 		};
+ 
+@@ -107,6 +127,11 @@ cpu_b2_alert: trip-alert {
+ 					hysteresis = <2000>;
+ 					type = "passive";
+ 				};
++				cpu_b2_hot: trip-hot {
++					temperature = <95000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
+ 				cpu_b2_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+@@ -120,6 +145,11 @@ map0 {
+ 					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+ 							 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ 				};
++				map1 {
++					trip = <&cpu_b2_hot>;
++					cooling-device = <&cpu4 6 THERMAL_NO_LIMIT>,
++							 <&cpu7 6 THERMAL_NO_LIMIT>;
++				};
+ 			};
+ 		};
+ 
+@@ -133,6 +163,11 @@ cpu_b3_alert: trip-alert {
+ 					hysteresis = <2000>;
+ 					type = "passive";
+ 				};
++				cpu_b3_hot: trip-hot {
++					temperature = <95000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
+ 				cpu_b3_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+@@ -146,6 +181,11 @@ map0 {
+ 					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+ 							 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ 				};
++				map1 {
++					trip = <&cpu_b3_hot>;
++					cooling-device = <&cpu4 6 THERMAL_NO_LIMIT>,
++							 <&cpu7 6 THERMAL_NO_LIMIT>;
++				};
+ 			};
+ 		};
+ 
+@@ -159,6 +199,11 @@ cpu_l0_alert: trip-alert {
+ 					hysteresis = <2000>;
+ 					type = "passive";
+ 				};
++				cpu_l0_hot: trip-hot {
++					temperature = <95000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
+ 				cpu_l0_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+@@ -171,6 +216,10 @@ map0 {
+ 					trip = <&cpu_l0_alert>;
+ 					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ 				};
++				map1 {
++					trip = <&cpu_l0_hot>;
++					cooling-device = <&cpu0 6 THERMAL_NO_LIMIT>;
++				};
+ 			};
+ 		};
+ 
+@@ -184,6 +233,11 @@ cpu_l1_alert: trip-alert {
+ 					hysteresis = <2000>;
+ 					type = "passive";
+ 				};
++				cpu_l1_hot: trip-hot {
++					temperature = <95000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
+ 				cpu_l1_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+@@ -196,6 +250,10 @@ map0 {
+ 					trip = <&cpu_l1_alert>;
+ 					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ 				};
++				map1 {
++					trip = <&cpu_l1_hot>;
++					cooling-device = <&cpu0 6 THERMAL_NO_LIMIT>;
++				};
+ 			};
+ 		};
+ 
+@@ -209,6 +267,11 @@ cpu_l2_alert: trip-alert {
+ 					hysteresis = <2000>;
+ 					type = "passive";
+ 				};
++				cpu_l2_hot: trip-hot {
++					temperature = <95000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
+ 				cpu_l2_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+@@ -221,6 +284,10 @@ map0 {
+ 					trip = <&cpu_l2_alert>;
+ 					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ 				};
++				map1 {
++					trip = <&cpu_l2_hot>;
++					cooling-device = <&cpu0 6 THERMAL_NO_LIMIT>;
++				};
+ 			};
+ 		};
+ 
+@@ -234,6 +301,11 @@ cpu_l3_alert: trip-alert {
+ 					hysteresis = <2000>;
+ 					type = "passive";
+ 				};
++				cpu_l3_hot: trip-hot {
++					temperature = <95000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
+ 				cpu_l3_crit: trip-crit {
+ 					temperature = <115000>;
+ 					hysteresis = <2000>;
+@@ -246,6 +318,10 @@ map0 {
+ 					trip = <&cpu_l3_alert>;
+ 					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ 				};
++				map1 {
++					trip = <&cpu_l3_hot>;
++					cooling-device = <&cpu0 6 THERMAL_NO_LIMIT>;
++				};
+ 			};
+ 		};
+ 
+diff --git a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+index 9872035a5..aaa1eabf5 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+@@ -3604,12 +3604,13 @@ vsram-proc1-test {
+ 
+ / {
+ 	/* CPU DVFS through the MCUPM firmware: CSRAM (OPP tables, per-cluster requests), MCUPM cfg
+-	 * (mailbox doorbell/status) and MCUPM mailbox SRAM. LL + CCI run from VPROC2/VSRAM2,
++	 * (mailbox doorbell/status), MCUPM mailbox SRAM and the CPU EEM (SVS) block. LL + CCI run from VPROC2/VSRAM2,
+ 	 * L + B from VPROC1/VSRAM1; the driver only reads them (the firmware drives them). */
+ 	mcupm-cpufreq@11bc00 {
+ 		compatible = "mediatek,mt6893-mcupm-cpufreq";
+-		reg = <0x0 0x0011bc00 0x0 0x1400>, <0x0 0x10300000 0x0 0x200>, <0x0 0x1031fc00 0x0 0x400>;
+-		reg-names = "csram", "mcupm-cfg", "mcupm-mbox";
++		reg = <0x0 0x0011bc00 0x0 0x1400>, <0x0 0x10300000 0x0 0x200>, <0x0 0x1031fc00 0x0 0x400>,
++		      <0x0 0x11278000 0x0 0x1000>;
++		reg-names = "csram", "mcupm-cfg", "mcupm-mbox", "eem";
+ 		vproc1-supply = <&mt6315_6_vbuck1>;
+ 		vproc2-supply = <&mt6315_7_vbuck3>;
+ 		vsram1-supply = <&mt_pmic_vsram_proc1_ldo_reg>;
+-- 
+2.53.0
+

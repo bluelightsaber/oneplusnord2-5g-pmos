@@ -1,0 +1,58 @@
+From beea1a15be52110af4f3e62f393cc963220e27e5 Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 22:22:47 +0100
+Subject: [PATCH 21/25] thermal: mediatek: lvts: switch the bootloader's TOPRGU
+ thermal reset off before arming
+
+The bootloader leaves the TOPRGU thermal request enabled in reset mode, so the
+stage 3 self-check and hw_reset_mode=1 could reset the SoC. Disable it first;
+mode 2 enables it again after the self-check.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/thermal/mediatek/lvts_thermal.c | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/drivers/thermal/mediatek/lvts_thermal.c b/drivers/thermal/mediatek/lvts_thermal.c
+index 82b926cfc..53985158a 100644
+--- a/drivers/thermal/mediatek/lvts_thermal.c
++++ b/drivers/thermal/mediatek/lvts_thermal.c
+@@ -1544,6 +1544,26 @@ static void lvts_rgu_thermal_reset(void __iomem *rgu, bool on)
+ 	mutex_unlock(&lvts_rgu_lock);
+ }
+ 
++/*
++ * The bootloader leaves the TOPRGU thermal request enabled in reset mode (REQ_MODE bit 18 set,
++ * REQ_IRQ_EN bit 18 clear). Switch it off before stage 3 is armed, so the self-check below and
++ * hw_reset_mode 1 cannot reset the SoC. Mode 2 enables it again once the threshold is proven sane.
++ */
++static void lvts_rgu_thermal_quiesce(struct device *dev, void __iomem *rgu)
++{
++	u32 mode, irq;
++
++	mutex_lock(&lvts_rgu_lock);
++	mode = readl(rgu + TOPRGU_REQ_MODE) & 0x00ffffff;
++	irq = readl(rgu + TOPRGU_REQ_IRQ_EN) & 0x00ffffff;
++	if (!lvts_rgu_users && (mode & TOPRGU_REQ_THERMAL)) {
++		writel((mode & ~TOPRGU_REQ_THERMAL) | TOPRGU_REQ_MODE_KEY, rgu + TOPRGU_REQ_MODE);
++		dev_info(dev, "TOPRGU thermal request left on by the bootloader (mode 0x%x, irq_en 0x%x): off until armed\n",
++			 mode, irq);
++	}
++	mutex_unlock(&lvts_rgu_lock);
++}
++
+ static void lvts_hwp_clear(struct lvts_domain *lvts_td)
+ {
+ 	int i;
+@@ -1612,6 +1632,8 @@ static void lvts_hwp_work(struct work_struct *work)
+ 		return;
+ 	}
+ 
++	lvts_rgu_thermal_quiesce(lvts_td->dev, lvts_td->rgu);
++
+ 	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
+ 		void __iomem *base = lvts_td->lvts_ctrl[i].base;
+ 		u32 v = readl(LVTS_PROTCTL(base)) & ~(GENMASK(19, 16) | GENMASK(15, 0));
+-- 
+2.53.0
+

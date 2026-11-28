@@ -1,0 +1,36 @@
+From 2c18df50ef801d5a15cacdc2e4a953bbac3e3049 Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 07:46:51 +0100
+Subject: [PATCH 10/25] arm64: dts: mediatek: denniz: add a virtual consumer of
+ vsram_proc1 for voltage tests
+
+The vendor CPU DVFS code keeps Vsram >= 850 mV (MIN_VSRAM_VOLT) and Vsram = Vproc + 100 mV, but LK leaves
+vsram_proc1 (SRAM of the L/B clusters) at 750 mV and nothing changes it in our kernel. A
+regulator-virtual-consumer node allows requesting another voltage from userspace to test whether that
+margin causes the all-cores-busy freeze. Test-only.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+index c3678e5d8..102baf4b7 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+@@ -3592,3 +3592,12 @@ &i2c13 {
+ 	clocks = <&imp_iic_wrap_c 4>;
+ };
+ 
++
++/ {
++	/* Test hook (2026-11-23): lets userspace request a vsram_proc1 voltage via reg-virt-consumer sysfs
++	 * (min_microvolts/max_microvolts). Requests nothing until written. */
++	vsram-proc1-test {
++		compatible = "regulator-virtual-consumer";
++		default-supply = <&mt_pmic_vsram_proc1_ldo_reg>;
++	};
++};
+-- 
+2.53.0
+

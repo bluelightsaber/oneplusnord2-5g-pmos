@@ -1,0 +1,39 @@
+From 8b406a00aa0e671d2ccca74e060bf64c247d8cc2 Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 07:23:39 +0100
+Subject: [PATCH 8/25] regulator: mt6315: do not arm the power-off sequence on
+ shutdown
+
+The shutdown hook unlocks the PMIC and sets TOP2_ELR7[0], which arms the buck power-off sequence. On
+OnePlus Nord 2 (MT6893) the MT6315s feed the CPU clusters and the hook also runs on every reboot, so
+keep it out while the regulators are only read (it is the likely way to a real power-off later).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/regulator/mt6315-regulator.c | 3 +--
+ 1 file changed, 1 insertion(+), 2 deletions(-)
+
+diff --git a/drivers/regulator/mt6315-regulator.c b/drivers/regulator/mt6315-regulator.c
+index 231e64fb0..9fe752b4e 100644
+--- a/drivers/regulator/mt6315-regulator.c
++++ b/drivers/regulator/mt6315-regulator.c
+@@ -270,7 +270,7 @@ static int mt6315_regulator_probe(struct spmi_device *pdev)
+ 	return 0;
+ }
+ 
+-static void mt6315_regulator_shutdown(struct spmi_device *pdev)
++static void __maybe_unused mt6315_regulator_shutdown(struct spmi_device *pdev)
+ {
+ 	struct mt6315_chip *chip = dev_get_drvdata(&pdev->dev);
+ 	int ret = 0;
+@@ -292,7 +292,6 @@ static struct spmi_driver mt6315_regulator_driver = {
+ 		.of_match_table = mt6315_of_match,
+ 	},
+ 	.probe = mt6315_regulator_probe,
+-	.shutdown = mt6315_regulator_shutdown,
+ };
+ 
+ module_spmi_driver(mt6315_regulator_driver);
+-- 
+2.53.0
+

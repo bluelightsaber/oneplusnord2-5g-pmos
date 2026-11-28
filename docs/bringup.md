@@ -265,13 +265,13 @@ Plan: keep Android's partition layout (no repartitioning) and reuse the two big 
 3. **Persistent initramfs.** `PMOS_ROOT=super scripts/mk-initramfs.sh` writes `/pmos_root` into the initramfs:
    `init` finds the partition by `PARTNAME`, mounts `subvol=@` and `switch_root`s. If that fails it stays in the
    initramfs with the USB shell. The image went to `recovery` first (`fastboot reboot recovery` → first persistent
-   boot), then, once that worked, to `boot`. `recovery` keeps the same known-good image as the rescue path.
+   boot), then, once that worked, to `boot`. `recovery` keeps the same known-good image as the rescue path (later reversed: production moved to `recovery`, §22).
 4. **Data disk.** `scripts/persist-data.sh` formats `userdata` as btrfs `pmos-data` with subvolumes `@data`,
    `@docker`, `@containerd` mounted at `/data`, `/opt/docker` (Docker `data-root`) and `/var/lib/containerd`
    (Docker 29's containerd image store), `compress=zstd:1`, `nofail` and a 20 s device timeout so a broken data disk
    never blocks the boot; Docker and containerd get `RequiresMountsFor`.
 
-A normal boot takes ~2 minutes: LK sits ~90 s with the panel off before the logo (not investigated yet; a
+A normal boot took ~2 minutes: LK sat ~90 s with the panel off before the logo (explained and fixed in §22; a
 recovery-mode boot of the same image takes ~6 s). The phone boots and joins Wi-Fi with no cable attached.
 
 Updates: the rootfs is a regular postmarketOS install (`apk upgrade`). Our kernel and modules are not managed by
@@ -284,7 +284,8 @@ charger 1, **recovery 2**, **bootloader 3**, kpoc 5, meta 7, kernel 9, ftm 0xe. 
 - **2 → LK boots `recovery`** in ~6 s.
 - **3 → LK hangs** with the panel off for ~90 s, then the hardware watchdog resets it into recovery. USB never
   enumerates, so there is no software path to fastboot; fastboot still needs Vol− + Power from power-off.
-- 0 or 9 → normal boot (`boot`).
+- 0 or 9 → normal boot (`boot`) — in practice see §22: without an AVB footer LK cannot load `boot` and ends in
+  `recovery` after a ~90 s stall.
 
 `config/reboot/denniz-reboot-mode` is a systemd-shutdown hook: on reboot it takes `systemctl reboot
 --reboot-argument=recovery|bootloader|normal` (or `/etc/denniz-reboot-default`) and sets the nibble. The kernel has
@@ -301,14 +302,96 @@ addresses, disk usage of `/` and `/data`, Docker counts, then a short "how this 
 folders, `apk` updates, network tools, USB-C roles, power key, reboot/rescue, battery limit, logs).
 `pmos-rootfs.sh` installs it (`WELCOME_LANG=es` for the Spanish version).
 
-## 21. Wi-Fi TX hang (open, 2026-11-18)
-Symptom: the gateway becomes unreachable and the WFDMA1 TX0 ring stops moving; wifi-ensure recovers it. Hangs seen
-after ~1 h of sustained TX, but also once 5 minutes after boot with almost no traffic. The kernel message
-`halCheckHifState: Tx timeout` means an MSDU token has been in use longer than the report timeout (checked every
-perf-monitor tick); after a hang one token stays leaked and the message repeats every second while traffic works,
-so it is not a hang by itself. 802.11 power save is already off. All hangs so far were on 5 GHz at high rates; after
-a radio cycle the link came back on 2.4 GHz and survived long stress runs. Next: confirm the band dependency and
-read the ring dumps from the next hang.
+## 21. Wi-Fi TX hang: root cause and fix (2026-11-19)
+Symptom: the gateway becomes unreachable and the WFDMA1 TX0 ring stops moving (every 4–17 min under load on 5 GHz,
+rarer on 2.4 GHz); wifi-ensure recovered it in ~40 s. `halCheckHifState: Tx timeout` is only a leaked MSDU token, not
+the hang itself.
+
+Cause, proven register by register: in our port all data frames go through WFDMA1 TX0 (the priority ring 2 stays
+disabled, §9), so the DMA scheduler (DMASHDL) charges AC3/VO frames — EAPOL, TCP control packets, any VO traffic — to
+**group 0** while the MAC refunds them to **group 2**. Group 0's used-page counter drifts up (~20 pages/min under
+load, +15 per SSH login, +0x27 per reconnect) until it reaches its max quota (0x15d); DMASHDL then stops fetching and
+TX hangs.
+
+Fix (`patches/kernel/0002`, `scripts/patch-wifi-dmashdl.py`): `QUEUE_MAPPING0/1 = 0x11110000`, i.e. AC3 of each WMM
+set in the same group as AC0–2. Validated: 60 min at ~62 MB/s on 5 GHz plus 120 min on 2.4 GHz, 0 hangs, no drift.
+`wifi-ensure` writes the same map at runtime on kernels without the patch and also turns the radio back on if
+something disabled it.
+
+## 22. The `boot` partition: AVB footer (2026-11-19 → 11-23)
+After the persistent install a plain reboot took ~100 s and always came up from `recovery`, never from `boot`:
+- First, `misc` held a stale BCB command `bootonce-bootloader` (the LK fastboot path hangs, §19); zeroing those 19
+  bytes (after a backup) removed one stall but not the fallback.
+- LK's own log in `expdb` showed the real reason for every normal-mode boot:
+  `avb_slot_verify: ERROR: boot: Error verifying vbmeta image: invalid vbmeta header` → orange state →
+  `ASSERT … g_boot_info.hdr_loaded` → watchdog → LK boots `recovery`. The stock `vbmeta` **chains `boot`**, the
+  stock boot image ends in an `AVBf` hash footer, and ours had none. The recovery path loads images differently.
+- `scripts/avb/mkavbfooter.py` appends an unsigned (algorithm NONE) hash footer, like `avbtool add_hash_footer`
+  without a key. On an unlocked phone that is a tolerated verification error: **`boot` then boots in ~33 s**.
+
+Decision: **`recovery` = production** (what every reboot and every watchdog reset lands on), **`boot` = test
+slot**, entered once with `systemctl reboot --reboot-argument=normal` (`/etc/denniz-reboot-default` = recovery).
+A test kernel that hangs is therefore undone by the next reset, with no cable.
+
+## 23. CPU DVFS through MCUPM, and EEM (2026-11-23 → 11-24)
+The tree boots the CPUs at fixed bootloader OPPs and had no thermal zones, so all-core load reached 113–123 °C on
+the big cores. On MT6893 the CPU frequency/voltage is set by the **MCUPM** co-processor firmware; Linux only talks
+to it through mailboxes and a shared CSRAM table.
+- The MCUPM firmware runs and answers (alive IPI on the platform channel). Replaying the vendor init (OPP tables
+  from the vendor `FY_30G26G`/`CCI` tables for CPU level 1, PPM limits, start command) gives working DVFS for
+  LL/L/B/CCI.
+- `patches/kernel/0011` adds `mt6893-mcupm-cpufreq` (cpufreq driver + CPU cooling devices on the LVTS zones);
+  `scripts/cpufreq/` has the boot service and the soak/throttle tests.
+- **EEM/SVS** (`0013`–`0016`): the AP-side EEM block, INIT02 only (as the vendor), calibration from the PICACHU
+  efuse area. The vendor kernel's own EEM log survives in PICACHU memory, and our computed codes match it for all
+  64 OPPs. Volts end up 60–190 mV below the default tables; applied with a +3-step margin, plus temperature offsets
+  with 5 °C hysteresis.
+- Effect: 8-core spin peaks at ~98 °C on the big cores (was 120–123 °C) with a 95 °C "jump" trip, and the phone
+  draws less than the USB input can supply in most loads.
+
+## 24. LVTS thermal sensors and the hardware thermal reset (2026-11-24 → 11-28)
+- `0004`, `0017`: LVTS data for MT6893 (MCU and AP domains, 17 sensors). Some raw samples are **calibration-word
+  echoes** (≈ −260 °C); they are dropped. CPU zones have passive trips and a 115 °C `hot` trip (not `critical`:
+  a bogus reading must not power the phone off, because Linux power-off does not cut power).
+- **Hardware thermal reset** (`0018`, `0020`–`0022`): the LVTS controllers can raise "stage 3" and the TOPRGU
+  then resets the SoC. The bootloader leaves a TOPRGU thermal request enabled; the driver switches it off, maps the
+  TOPRGU without requesting the region (mtk-wdt owns it) and arms stage 3 at 117 °C. A real test at a 60 °C
+  threshold reset the phone ~10 ms after the trip and it rebooted cleanly.
+- **False trips.** With the reset armed, idle phones reset "for no reason" about once every 5 h. The stage 3 dump
+  (`0024`) showed why: the protection comparator sometimes sees a bogus *hot* sample on the dominant sensor (e.g.
+  0x2dab ≈ 101 °C next to neighbours at 46 °C, or a trip at 117 °C while every sensor read 36 °C), with the
+  sensor's high-offset bit set at the same moment. The vendor sampling filter (4 samples, drop min/max) was tried and
+  rejected: on this tree it averages the echo samples into the readings.
+- **Fix (`0025`, `hw_reset_mode=3`, now the production setting):** TOPRGU stays in interrupt mode. On stage 3 the
+  threaded handler reads all valid sensors of that controller 5× (2 ms apart, skipping invalid, raw-0 and echo
+  samples) and calls `emergency_restart()` only if at least 3 rounds are within 5 °C of the threshold; otherwise it
+  logs `stage 3 not confirmed (hottest … mC)` and re-arms after 5 s. Verified both ways: ~15 false trips at a 60 °C
+  test threshold all ignored, a real 60 °C reading reset at once. Limitation: if the kernel is already fully hung
+  the reset depends on the watchdog, not on this path.
+- One MCU sensor reads ~10 °C hotter than its neighbours at idle; harmless at 117 °C, but never use a low test
+  threshold persistently (it causes a reset loop).
+
+## 25. Battery guard (2026-11-24)
+`scripts/charge-limit.sh` (charge-limit.service) keeps the battery between 45 and 65 % for 24/7 use on the charger
+(charge phases with memory), stops charging at ≥ 45 °C battery temperature (resumes ≤ 43 °C), and, instead of
+letting the battery drain when it cannot charge, caps the CPU frequencies in 8 levels (more while blocked by
+temperature, less once cool); floors at ≤ 30 % and ≤ 15 % capacity.
+
+## 26. Hard freezes (2026-11-19 → 11-28)
+Symptom: no log at all, Wi-Fi and USB drop, the 30 s systemd hardware watchdog (TOPRGU) reboots the phone; LK then
+does a PMIC cold reset itself (`expdb`: `wdt_status 0x5`, next boot `kedump: last is full pmic reset`). pstore stays
+empty because DRAM is not kept (DDR reserve mode needs DVFSRC, not initialised in this tree).
+
+Ruled out one by one, each with soak tests: Wi-Fi TX hang (fixed separately), cpufreq/EEM/throttling (§23 — still
+froze idle), a vsram undervolt, the software tick broadcast (`0023` binds the real system timer, still froze),
+`systemd-tmpfiles-clean` at 15 min (moved to 25 min, no change). `cpuidle` `cpuoff` states disabled made a 9 h run
+clean, but cpuoff on/off alternating reboot cycles later showed no difference.
+
+What changed the picture was the stage 3 dump (§24): on the days with the most "freezes" the hardware thermal
+reset was armed in reset mode, and the false trips produce exactly an instant reset with nothing in the logs.
+With the sensor-confirmed mode: **0 freezes in 32 reboot cycles (~19 h) plus a ~3 h idle soak**, and several false trips
+logged and ignored. Older freezes from before the hardware reset existed show that not every freeze was thermal;
+those are rare and the watchdog brings the server back in about a minute. A long soak is running.
 
 ## Reading a failed boot
 Flash TWRP back to `recovery`, boot it, dump `expdb` (`scripts/dump-chunked.sh OUT expdb:/dev/block/sdc8`) and run

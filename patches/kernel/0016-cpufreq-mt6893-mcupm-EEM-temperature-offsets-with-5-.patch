@@ -1,0 +1,92 @@
+From 960cd269c383ad61df18778de8e24f9cf23c39fb Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 15:20:55 +0100
+Subject: [PATCH 16/25] cpufreq: mt6893-mcupm: EEM temperature offsets with 5 C
+ hysteresis, margin 3
+
+The 1 s poll toggled the +3 hot offset every second around 85 C. Keep an
+offset until the zones are 5 C past its threshold, log offset changes at
+debug level only, and default the extra margin to 3 PMIC steps (the value
+validated by the 4.5 h soak).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/cpufreq/mt6893-mcupm-cpufreq.c | 32 +++++++++++++++++---------
+ 1 file changed, 21 insertions(+), 11 deletions(-)
+
+diff --git a/drivers/cpufreq/mt6893-mcupm-cpufreq.c b/drivers/cpufreq/mt6893-mcupm-cpufreq.c
+index 17a3166c0..f637437f3 100644
+--- a/drivers/cpufreq/mt6893-mcupm-cpufreq.c
++++ b/drivers/cpufreq/mt6893-mcupm-cpufreq.c
+@@ -187,7 +187,7 @@ static struct eem_det eem_dets[EEM_NR_DET] = {
+ static int eem = 2;
+ module_param(eem, int, 0444);
+ MODULE_PARM_DESC(eem, "EEM: 0 = off, 1 = compute and log only, 2 = apply (default)");
+-static int eem_margin = 1;
++static int eem_margin = 3;
+ module_param(eem_margin, int, 0444);
+ MODULE_PARM_DESC(eem_margin, "PMIC steps (6.25 mV) added on top of the EEM voltages (0..16)");
+ 
+@@ -487,7 +487,11 @@ static int eem_run_det(struct eem_det *d, unsigned int id)
+ 	return 0;
+ }
+ 
+-/* vendor get_volt_table_in_thread() offsets: <= 18 C +8 steps, >= 85 C +3 steps */
++/*
++ * vendor get_volt_table_in_thread() offsets: <= 18 C +8 steps, >= 85 C +3 steps.
++ * The vendor re-evaluates per OPP change; polled here, so add 5 C of hysteresis
++ * (an offset is only dropped once the zones are 5 C past the threshold).
++ */
+ static int eem_temp_offset(const struct eem_det *d)
+ {
+ 	char name[THERMAL_NAME_LENGTH];
+@@ -504,9 +508,9 @@ static int eem_temp_offset(const struct eem_det *d)
+ 	}
+ 	if (max == INT_MIN)
+ 		return 3;		/* no valid sensor: assume hot (fail-safe) */
+-	if (min <= 18000)
++	if (min <= 18000 || (d->offset == 8 && min <= 23000))
+ 		return 8;
+-	if (max >= 85000)
++	if (max >= 85000 || (d->offset == 3 && max >= 80000))
+ 		return 3;
+ 	return 0;
+ }
+@@ -535,11 +539,14 @@ static void eem_update(struct eem_det *d, unsigned int id, int offset)
+ 		if (d->pmic[i] > d->pmic[i - 1])
+ 			d->pmic[i - 1] = d->pmic[i];
+ 	eem_set_tbl(id, d->pmic);
+-	d->offset = offset;
+ 	mcf->eem_applied = true;
+-	dev_info(mcf->dev, "EEM %s: offset %d, OPP0 %u mV (default %u), OPP15 %u mV (default %u)\n",
+-		 d->name, offset, d->pmic[0] * 625 / 100, d->orig[0] * 625 / 100,
+-		 d->pmic[15] * 625 / 100, d->orig[15] * 625 / 100);
++	if (d->offset < 0)
++		dev_info(mcf->dev, "EEM %s: OPP0 %u mV (default %u), OPP15 %u mV (default %u)\n",
++			 d->name, d->pmic[0] * 625 / 100, d->orig[0] * 625 / 100,
++			 d->pmic[15] * 625 / 100, d->orig[15] * 625 / 100);
++	else
++		dev_dbg(mcf->dev, "EEM %s: temperature offset %d -> %d\n", d->name, d->offset, offset);
++	d->offset = offset;
+ }
+ 
+ static void eem_init_fn(struct work_struct *w);
+@@ -582,9 +589,12 @@ static void eem_init_fn(struct work_struct *w)
+ 			continue;
+ 		n++;
+ 		for (i = 0; i < NR_OPP; i++)
+-			dev_printk(eem == 1 ? KERN_INFO : KERN_DEBUG, mcf->dev,
+-				   "EEM %s %2u %4u MHz code 0x%02x default 0x%02x\n",
+-				d->name, i, d->freq[i], d->volt[i], d->orig[i]);
++			if (eem == 1)
++				dev_info(mcf->dev, "EEM %s %2u %4u MHz code 0x%02x default 0x%02x\n",
++					 d->name, i, d->freq[i], d->volt[i], d->orig[i]);
++			else
++				dev_dbg(mcf->dev, "EEM %s %2u %4u MHz code 0x%02x default 0x%02x\n",
++					d->name, i, d->freq[i], d->volt[i], d->orig[i]);
+ 	}
+ 	dev_info(mcf->dev, "EEM: %d/%d detectors ok (FT_PGM %u), mode %d, margin %d, try %u\n",
+ 		 n, EEM_NR_DET, mcf->efuse[0] & 0xff, eem, eem_margin, mcf->eem_try + 1);
+-- 
+2.53.0
+

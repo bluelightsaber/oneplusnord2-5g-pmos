@@ -1,0 +1,113 @@
+From 4217bea19765863d3df365ce99f51ac3ba1ccf20 Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Sun, 22 Nov 2026 22:37:50 +0100
+Subject: [PATCH 7/25] arm64: dts: mediatek: mt6893: let psci-cpuidle bind the
+ per-core power-down states
+
+The idle states carry the vendor compatible "mediatek,idle-state", which the generic DT idle-state
+parser does not match, so psci-cpuidle failed with -ENODEV and idle CPUs only ever executed WFI without
+entering the firmware. Mark cpuoff_l/cpuoff_b as "arm,idle-state" and list only those per CPU for now;
+the cluster/mcusys states stay unused until they are tested.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/mediatek/mt6893.dtsi | 20 ++++++++++----------
+ 1 file changed, 10 insertions(+), 10 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/mediatek/mt6893.dtsi b/arch/arm64/boot/dts/mediatek/mt6893.dtsi
+index 559fa6dcd..7b27c855d 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6893.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6893.dtsi
+@@ -20,7 +20,7 @@ cpu0: cpu@000 {
+ 			reg = <0x0>;
+ 			enable-method = "psci";
+ 			clock-frequency = <0x65633340>;
+-			cpu-idle-states = <0x05 0x06 0x07 0x08>;
++			cpu-idle-states = <0x05>;
+ 			phandle = <0x0b>;
+ 		};
+ 
+@@ -30,7 +30,7 @@ cpu1: cpu@001 {
+ 			reg = <0x100>;
+ 			enable-method = "psci";
+ 			clock-frequency = <0x65633340>;
+-			cpu-idle-states = <0x05 0x06 0x07 0x08>;
++			cpu-idle-states = <0x05>;
+ 			phandle = <0x0c>;
+ 		};
+ 
+@@ -40,7 +40,7 @@ cpu2: cpu@002 {
+ 			reg = <0x200>;
+ 			enable-method = "psci";
+ 			clock-frequency = <0x65633340>;
+-			cpu-idle-states = <0x05 0x06 0x07 0x08>;
++			cpu-idle-states = <0x05>;
+ 			phandle = <0x0d>;
+ 		};
+ 
+@@ -50,7 +50,7 @@ cpu3: cpu@003 {
+ 			reg = <0x300>;
+ 			enable-method = "psci";
+ 			clock-frequency = <0x65633340>;
+-			cpu-idle-states = <0x05 0x06 0x07 0x08>;
++			cpu-idle-states = <0x05>;
+ 			phandle = <0x0e>;
+ 		};
+ 
+@@ -60,7 +60,7 @@ cpu4: cpu@100 {
+ 			reg = <0x400>;
+ 			enable-method = "psci";
+ 			clock-frequency = <0x8166d4c0>;
+-			cpu-idle-states = <0x09 0x0a 0x07 0x08>;
++			cpu-idle-states = <0x09>;
+ 			phandle = <0x0f>;
+ 		};
+ 
+@@ -70,7 +70,7 @@ cpu5: cpu@101 {
+ 			reg = <0x500>;
+ 			enable-method = "psci";
+ 			clock-frequency = <0x8166d4c0>;
+-			cpu-idle-states = <0x09 0x0a 0x07 0x08>;
++			cpu-idle-states = <0x09>;
+ 			phandle = <0x10>;
+ 		};
+ 
+@@ -80,7 +80,7 @@ cpu6: cpu@102 {
+ 			reg = <0x600>;
+ 			enable-method = "psci";
+ 			clock-frequency = <0x8166d4c0>;
+-			cpu-idle-states = <0x09 0x0a 0x07 0x08>;
++			cpu-idle-states = <0x09>;
+ 			phandle = <0x11>;
+ 		};
+ 
+@@ -90,7 +90,7 @@ cpu7: cpu@200 {
+ 			reg = <0x700>;
+ 			enable-method = "psci";
+ 			clock-frequency = <0x8166d4c0>;
+-			cpu-idle-states = <0x09 0x0a 0x07 0x08>;
++			cpu-idle-states = <0x09>;
+ 			phandle = <0x12>;
+ 		};
+ 
+@@ -154,7 +154,7 @@ idle-states {
+ 			entry-method = "arm,psci";
+ 
+ 			cpuoff_l: cpuoff_l {
+-				compatible = "mediatek,idle-state";
++				compatible = "arm,idle-state";
+ 				arm,psci-suspend-param = <0x10001>;
+ 				local-timer-stop;
+ 				entry-latency-us = <0x32>;
+@@ -164,7 +164,7 @@ cpuoff_l: cpuoff_l {
+ 			};
+ 
+ 			cpuoff_b: cpuoff_b {
+-				compatible = "mediatek,idle-state";
++				compatible = "arm,idle-state";
+ 				arm,psci-suspend-param = <0x10001>;
+ 				local-timer-stop;
+ 				entry-latency-us = <0x32>;
+-- 
+2.53.0
+

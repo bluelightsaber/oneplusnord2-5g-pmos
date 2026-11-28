@@ -11,7 +11,10 @@ It is a personal hobby project, not an official postmarketOS port.
 > keep a full partition backup, and never write the IMEI/calibration partitions (`nvram`, `nvdata`, `nvcfg`,
 > `protect1/2`, `persist`, `proinfo`, `md*`). No vendor firmware or partition images are included.
 
-## Status (2026-11-18)
+## Status (2026-11-28)
+
+It runs as a 24/7 headless home server (Docker, Tailscale, Wi-Fi) on the charger. See the open points at the end of
+the table before relying on it.
 
 | Step | State |
 |---|---|
@@ -23,7 +26,7 @@ It is a personal hobby project, not an official postmarketOS port.
 | UFS storage (all LUNs visible) | **done** |
 | postmarketOS rootfs (systemd) booted from RAM + SSH over USB | **done** |
 | Kernel config for server use (nftables, Docker, policy routing, WireGuard) | **done** |
-| **Wi-Fi** (MT6893 CONNAC2 `soc3_0`, WPA2 + PMF, ~700 Mbit/s TCP, broadcast/ARP fixed) | **done**; rare TX hang, auto-recovered in ~40 s (under investigation) |
+| **Wi-Fi** (MT6893 CONNAC2 `soc3_0`, WPA2 + PMF, ~700 Mbit/s TCP, broadcast/ARP fixed) | **done**; TX hang root-caused and fixed (DMASHDL AC3 group map, §21) |
 | Bluetooth (MTK BTIF, bluez) | **done** |
 | Battery fuel gauge (TI bq28z610) | **done** |
 | Charge limit 45–65 % (MPS MP2650 `CHG_EN` only, systemd service) | **done** |
@@ -33,12 +36,17 @@ It is a personal hobby project, not an official postmarketOS port.
 | Docker 29 + Tailscale + nftables (Docker data on the data disk) | **done** |
 | Panel console: btop in landscape on the LK framebuffer (simpledrm + frame pusher), 1 h blank, key wake | **done** |
 | RTC (MT6359) | done (NTP) |
-| **Persistent install on UFS**: btrfs root on `super`, our kernel in `boot`, rescue image in `recovery` | **done** |
+| **Persistent install on UFS**: btrfs root on `super`; production kernel in `recovery`, test kernel in `boot` | **done** |
+| `boot` partition usable (unsigned AVB hash footer, §22) | **done** |
 | Data disk: `userdata` as btrfs (`/data`, `/opt/docker`, `/var/lib/containerd`) | **done** |
-| Software reboot into recovery (LK reboot-mode register), hold power 4 s = reboot to recovery | **done** |
+| Software reboot (LK reboot-mode register): always back to `recovery`; `boot` once on request; hold power 4 s = reboot | **done** |
+| **CPU DVFS** through the MCUPM firmware (own cpufreq driver) + **EEM/SVS** voltage calibration (§23) | **done** |
+| **Thermal**: LVTS sensors (17 zones), CPU throttling, hardware thermal reset at 117 °C confirmed by the sensors (§24) | **done** |
+| Battery guard: 45–65 % window, temperature cut-off, CPU caps instead of draining (§25) | **done** |
 | SSH welcome banner (live status + how the server works) | **done** |
 | Software reboot into fastboot | not possible (LK hangs; watchdog → recovery) |
-| Power off from Linux | hangs (does not cut power); hold power ~15 s |
+| Power off from Linux | **open**: Linux halts but power is not cut; hold power ~15 s |
+| Hard SoC freezes (no log; the 30 s hardware watchdog reboots in ~1 min) | **mostly solved**: none in ~22 h of tests since the false thermal trips are filtered (§26); long soak running |
 
 The panel shows a `btop` console: LK leaves the display pipeline running, the kernel draws into LK's framebuffer
 with simpledrm, and a small built-in driver (`kernel/denniz-lkfb.c`) pushes a frame to the command-mode panel twice
@@ -49,13 +57,16 @@ roadmap.
 
 ## How it boots
 
-The installed system (since 2026-11-18):
+The installed system (since 2026-11-19 production lives in `recovery`, see §19 and §22):
 
 ```
-BROM → preloader → LK → boot.img v2 from `boot`     → initramfs mounts btrfs `super` (subvol @) → systemd
-                      → same image in `recovery`    → rescue path (power held 4 s, or `--reboot-argument=recovery`)
+BROM → preloader → LK → boot.img v2 from `recovery` (every normal reboot, ~1 min) → initramfs mounts btrfs `super`
+                      → boot.img v2 + AVB footer from `boot` (test kernel, only with --reboot-argument=normal)
 userdata = btrfs data disk: /data, /opt/docker, /var/lib/containerd
 ```
+
+A test kernel goes to `boot` and is started once with `systemctl reboot --reboot-argument=normal`; any later reboot
+(or a watchdog reset) is back on production, so a bad test kernel cannot lock the phone out.
 
 During the bring-up everything was tested from the `recovery` slot first:
 
@@ -69,7 +80,7 @@ BROM → preloader → LK (MediaTek little kernel) → boot.img v2 from the `rec
 
 Key facts (details in the notes):
 - `fastboot boot` is **not** supported by this LK, so test images go to the `recovery` partition (128 MiB) and
-  are started with `fastboot reboot recovery` (one-shot, MediaTek RTC flag). `boot` stays untouched.
+  were started with `fastboot reboot recovery` (one-shot, MediaTek RTC flag); later `recovery` became production (§19, §22).
 - LK insists on its own device tree (it applies `dtbo` and gives up otherwise). The kernel tree we use embeds the
   board DT in the kernel and swaps it in during `setup_arch()`.
 - LK only accepts `kernel_addr = 0x40080000` (its `kernel_addr_mb` reservation); anything else is an LK panic.
@@ -80,7 +91,10 @@ Key facts (details in the notes):
 
 | Path | What |
 |---|---|
-| `patches/kernel/` | Patch on top of the MT6891-Mainline tree: denniz board DT, framebuffer addresses, `denniz_defconfig` |
+| `patches/kernel/` | Kernel series on top of the MT6891-Mainline tree: denniz board DT + `denniz_defconfig`, Wi-Fi DMASHDL fix, LVTS thermal + hardware reset, SPMI/MT6315, MCUPM cpufreq + EEM, system timer |
+| `scripts/cpufreq/`, `scripts/eem/`, `scripts/ptp3/` | CPU DVFS boot service and soak/throttle tests, the first stand-alone EEM module, PTP3 replay experiment |
+| `scripts/avb/` | `mkavbfooter.py` (unsigned AVB hash footer for `boot`), `avbinfo.py` (footer/vbmeta dump) |
+| `scripts/wrpart.sh` | Write `boot`/`recovery` from the running system with sha256 check and read-back |
 | `dts/` | The generated `mt6893-oneplus-denniz.dts` (also inside the patch) |
 | `scripts/mk-denniz-dts.py` | Generates the denniz board DT from the chopin board file + the phone's live LK tree |
 | `scripts/patch-denniz.sh`, `build-kernel.sh` | Apply the changes on a local branch, build out of tree |
@@ -94,13 +108,13 @@ Key facts (details in the notes):
 | `scripts/brom-test.sh` | Read-only BROM check with mtkclient |
 | `scripts/patch-wifi-gtk-wtbl.py`, `arp-idle-test.sh` | Wi-Fi group-key WTBL fix (broadcast/ARP with PMF) and its soak test |
 | `scripts/patch-i2c-fifo.py` | FIFO mode for the i2c controllers without an APDMA channel |
-| `scripts/charge-limit.sh`, `mp2650-dump.sh`, `config/charge-limit.service` | 45–65 % charge limit via the MP2650 `CHG_EN` bit, register dump |
+| `scripts/charge-limit.sh`, `mp2650-dump.sh`, `config/charge-limit.service` | Battery guard: 45–65 % window via the MP2650 `CHG_EN` bit, temperature cut-off, CPU caps; register dump |
 | `scripts/usb-mode.sh` | USB host/device role switch with automatic fallback |
 | `scripts/mesa-g77-*.sh`, `mesa-g77-patch.py`, `cl-bench.c`, `gles-tri.c` | Mesa with Mali-G77 support built on the phone, OpenCL/GLES tests |
 | `kernel/denniz-lkfb.c`, `scripts/patch-lkfb.py`, `lkfb-tool.c` | Frame pusher for the LK framebuffer (panel console), /dev/mem debug tool |
 | `config/screen/` | btop console service, `screen-idle` (1 h blank, any key wakes), quiet console, power-key policy |
 | `scripts/patch-typec.py`, `usb-role-auto.sh`, `config/usb-role-auto.service` | MT6360 Type-C fixes; role helper (gadget re-bind, DR swap, fallback without TCPC) |
-| `scripts/wifi-ensure.sh`, `config/wifi-ensure.service` | Wi-Fi watchdog: power-cycles the radio after a TX hang |
+| `scripts/wifi-ensure.sh`, `config/wifi-ensure.service` | Wi-Fi watchdog: re-enables a disabled radio, applies the DMASHDL fix on old kernels, power-cycles after a TX hang |
 | `kernel/panel-*.c`, `scripts/patch-display*.py` | Experimental: AMS643YE05 panel driver for the vendor `mediatek_v2` DRM, CPU frame trigger (not used) |
 | `config/` | NetworkManager route metrics (Wi-Fi first, Ethernet fallback), Tailscale firewall rule, Bluetooth name |
 | `scripts/full-backup.sh` | Read-only full UFS backup from pmOS (tables, both GPT copies, every partition, phone/host sha256) |

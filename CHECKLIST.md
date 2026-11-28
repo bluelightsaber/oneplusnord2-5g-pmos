@@ -1,6 +1,6 @@
 # OnePlus Nord 2 5G as a server — checklist
 
-Updated: 2026-11-18. Project directory on the host: `/srv/nord2-pmos/`.
+Updated: 2026-11-28. Project directory on the host: `/srv/nord2-pmos/`.
 
 ## Level 0 — diagnosis, unlock, backup
 - [x] Phase 0 diagnosis (DN2103, OP515BL1/denniz, MT6893, not A/B, `fastboot boot` NOT supported → test slot = `recovery`)
@@ -18,15 +18,20 @@ Updated: 2026-11-18. Project directory on the host: `/srv/nord2-pmos/`.
 - [x] RTC (MT6359 via rtc-mt6397): correct time at boot, NTP synced; RTC_SYSTOHC stays off (Android uses its own base)
 - [x] Persistent rootfs on internal storage: btrfs on `super` (subvol @), persistent initramfs (`PMOS_ROOT=super`)
 - [x] LK normal-boot carve-outs captured from LK's log in expdb (still to be applied to the DT before `boot`)
-- [x] Installed to internal storage (`boot` = our image, `recovery` = rescue copy); clean reboots (~2 min, LK stalls ~90 s)
+- [x] Installed to internal storage; **`recovery` is the production slot** (`/etc/denniz-reboot-default` = recovery → reboot ~1 min)
+- [x] `boot` usable as the test slot: unsigned AVB hash footer (`mkavbfooter.py`); `--reboot-argument=normal` boots it once
 - [x] Reboot to recovery from Linux (TOPRGU nonrst2 reboot mode 2; hold power 4 s)
-- [-] Reboot to fastboot from Linux: mode 3 hangs LK, watchdog → recovery (Vol− + Power only)
+- [-] Reboot to fastboot from Linux: mode 3 and BCB `bootonce-bootloader` both hang LK → recovery (Vol− + Power only)
 - [ ] Linux poweroff cuts power (hangs today)
 ## Level 2 — safety nets
-- [x] Persistent journal (50M), hardware watchdog (30 s), rescue image in `recovery`, data disk `nofail`
+- [x] Persistent journal (50M), hardware watchdog (30 s), test kernels only in `boot` (next reset = production), data disk `nofail`
+- [x] LVTS thermal zones + CPU throttling; hardware thermal reset at 117 °C, **sensor-confirmed** (false trips ignored)
+- [~] Hard SoC freezes: false thermal trips handled; 0 freezes in ~22 h of tests; long soak running
 ## Level 3 — power
 - [x] Battery gauge (TI bq28z610 on i2c7, 100 kHz): capacity, voltage, cycles, health in /sys/class/power_supply
 - [x] Charging control: MP2650 (0x5c, i2c11) readable via FIFO-mode i2c (`mp2650-dump.sh`, `docs/mp2650.md`); 45–65 % limit via CHG_EN
+- [x] Battery guard: temperature cut-off and CPU caps instead of draining (charge-limit.service)
+- [x] CPU DVFS via MCUPM (own cpufreq driver) + EEM/SVS voltage calibration (codes match the vendor log)
 - [x] Overnight log on USB power (2026-11-16, 5 h): 0 lost pings, Wi-Fi stable, battery held at 100 % (not informative for drain)
 ## Level 4 — network
 - [x] Wi-Fi (MT6893 CONNAC2 soc3_0, vendor firmware from the phone's own partitions): WPA2, ~700 Mbit/s
@@ -41,7 +46,8 @@ Updated: 2026-11-18. Project directory on the host: `/srv/nord2-pmos/`.
 ## Level 5 — services
 - [x] userdata as btrfs data disk (/data, /opt/docker, /var/lib/containerd)
 - [x] SSH welcome banner (live status + how-to)
-- [ ] Wi-Fi TX hang (WFDMA1 TX0) root cause; wifi-ensure recovers it in ~40 s
+- [x] Wi-Fi TX hang root cause: DMASHDL charges AC3 to group 0, refunds to group 2 → AC3 map fix (kernel + wifi-ensure);
+      3 h stress clean (the later hard hangs are tracked under Level 2)
 - [x] NTP, Docker, Tailscale, nftables, user `phone` — NTP/timezone, Docker 29.10 (overlayfs, cgroup v2), nftables
   (pmOS + 51_docker + 52_tailscale) and tailscaled verified in RAM (usb21/usb23); Tailscale logged in, node state
   restored on every RAM boot (kept privately on the host); Docker data-root `/opt/docker` on the data disk
@@ -57,5 +63,5 @@ Updated: 2026-11-18. Project directory on the host: `/srv/nord2-pmos/`.
       (OpenCL via Rusticl, Vulkan via PanVK) as a hardware accelerator for ML workloads
 - [-] Touch: dropped (not needed for a server)
 ## End
-- [ ] Multi-day soak test as a server
+- [~] Multi-day soak test as a server (in production at its final location since 2026-11-28)
 - [ ] Cleanup on the host (udev/TLP entries)

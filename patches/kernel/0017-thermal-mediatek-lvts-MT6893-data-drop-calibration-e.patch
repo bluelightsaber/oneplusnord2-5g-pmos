@@ -1,0 +1,548 @@
+From 33566001420611eba86f8c0243d9ab480b0cefa8 Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 17:02:51 +0100
+Subject: [PATCH 17/25] thermal: mediatek: lvts: MT6893 data, drop calibration
+ echoes, hardware thermal reset
+
+On MT6893 a measurement register sometimes holds the sensor's EDATA
+calibration word instead of a measurement (every controller, up to about
+half of the reads on the 4-sensor MCU one), which decodes to about -260 C.
+With drop_echo such reads are retried, then the last good value (if under
+5 s old) is reported.
+
+Add the hardware thermal reset of the vendor driver (mtk_lvts_tc.c,
+lvts_set_tc_trigger_hw_protect()/lvts_enable_rgu_reset()): stage 3
+threshold in PROTTC on one sensor per controller (the vendor dominator
+sensor), stage 3 interrupt enabled, TOPRGU thermal request (REQ_MODE bit 18)
+in reset mode. Enabled by mediatek,hw-reset-temp-millicelsius plus a
+mediatek,toprgu phandle; armed from a work item 10 s after probe, only once
+every sensor reads sane values, and only if stage 3 is not pending one
+second after programming it. Module parameters hw_reset_temp (override, 0
+off) and hw_reset_mode (0 off, 1 interrupt only, 2 reset).
+
+The MT6893 data is the MT8192 one plus the per-controller reset sensor and
+filtered mode on the AP domain (the stage 3 comparator needs periodic
+measurements).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/thermal/mediatek/lvts_thermal.c | 381 +++++++++++++++++++++++-
+ 1 file changed, 378 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/thermal/mediatek/lvts_thermal.c b/drivers/thermal/mediatek/lvts_thermal.c
+index 52f99f3e6..30fc2a04e 100644
+--- a/drivers/thermal/mediatek/lvts_thermal.c
++++ b/drivers/thermal/mediatek/lvts_thermal.c
+@@ -14,9 +14,11 @@
+ #include <linux/kernel.h>
+ #include <linux/nvmem-consumer.h>
+ #include <linux/of.h>
++#include <linux/of_address.h>
+ #include <linux/platform_device.h>
+ #include <linux/reset.h>
+ #include <linux/thermal.h>
++#include <linux/workqueue.h>
+ #include <dt-bindings/thermal/mediatek,lvts-thermal.h>
+ 
+ #include "../thermal_hwmon.h"
+@@ -104,6 +106,43 @@
+ 
+ #define LVTS_MINIMUM_THRESHOLD		20000
+ 
++/*
++ * MT6893: a measurement register sometimes holds the sensor's EDATA calibration
++ * word instead of a measurement (seen on every controller, up to ~50 % of the
++ * reads on the 4-sensor MCU one; it decodes to about -260 C). Such reads are
++ * dropped and retried, then the last good value (if recent) is reported.
++ */
++#define LVTS_ECHO_RETRIES		8
++#define LVTS_ECHO_RETRY_US		500
++#define LVTS_LAST_GOOD_MAX_AGE_MS	5000
++
++/*
++ * Hardware thermal reset (vendor lvts_set_tc_trigger_hw_protect()): stage 3
++ * threshold in PROTTC on one sensor per controller, stage 3 interrupt enabled
++ * in MONINT, TOPRGU thermal request switched to reset mode.
++ */
++#define LVTS_PROTCTL_SEL_SENSOR(s)	((((s) << 2) | 0x2) << 16)
++#define LVTS_MONINT_STAGE3		BIT(31)
++#define LVTS_MONINTSTS_STAGE3		BIT(31)
++#define TOPRGU_REQ_MODE			0x30
++#define TOPRGU_REQ_IRQ_EN		0x34
++#define TOPRGU_REQ_MODE_KEY		0x33000000
++#define TOPRGU_REQ_IRQ_KEY		0x44000000
++#define TOPRGU_REQ_THERMAL		BIT(18)
++#define LVTS_HWP_DELAY_MS		10000
++#define LVTS_HWP_TRIES			6
++#define LVTS_HWP_MIN_TEMP		50000
++#define LVTS_HWP_MAX_TEMP		125000
++
++static int hw_reset_temp = -1;
++module_param(hw_reset_temp, int, 0444);
++MODULE_PARM_DESC(hw_reset_temp, "Hardware thermal reset threshold in mC (-1: from DT, 0: off)");
++static int hw_reset_mode = 2;
++module_param(hw_reset_mode, int, 0444);
++MODULE_PARM_DESC(hw_reset_mode, "0: off, 1: arm the stage 3 interrupt only (log, no reset), 2: reset");
++static DEFINE_MUTEX(lvts_rgu_lock);
++static int lvts_rgu_users;
++
+ #define LVTS_MAX_CAL_OFFSETS		3
+ #define LVTS_NUM_CAL_OFFSETS_MT7988	3
+ #define LVTS_NUM_CAL_OFFSETS_MT8196	2
+@@ -127,6 +166,7 @@ struct lvts_ctrl_data {
+ 	u8 valid_sensor_mask;
+ 	int offset;
+ 	enum lvts_msr_mode mode;
++	int hwp_sensor;		/* sensor index the hardware reset is based on */
+ };
+ 
+ #define VALID_SENSOR_MAP(s0, s1, s2, s3) \
+@@ -160,6 +200,7 @@ struct lvts_data {
+ 	int gt_calib_bit_offset;
+ 	unsigned int def_calibration;
+ 	u16 msr_offset;
++	bool drop_echo;		/* drop reads that echo the EDATA calibration word */
+ };
+ 
+ struct lvts_sensor {
+@@ -170,6 +211,9 @@ struct lvts_sensor {
+ 	int dt_id;
+ 	int low_thresh;
+ 	int high_thresh;
++	int last_temp;
++	unsigned long last_jiffies;
++	unsigned int echo_drops;
+ };
+ 
+ struct lvts_ctrl {
+@@ -181,6 +225,7 @@ struct lvts_ctrl {
+ 	void __iomem *base;
+ 	int low_thresh;
+ 	int high_thresh;
++	int hwp_sensor;
+ };
+ 
+ struct lvts_domain {
+@@ -191,6 +236,12 @@ struct lvts_domain {
+ 	void __iomem *base;
+ 	size_t calib_len;
+ 	u8 *calib;
++	struct device *dev;
++	void __iomem *rgu;
++	int hwp_temp;
++	int hwp_tries;
++	bool hwp_armed;
++	struct delayed_work hwp_work;
+ #ifdef CONFIG_DEBUG_FS
+ 	struct dentry *dom_dentry;
+ #endif
+@@ -346,7 +397,7 @@ static int lvts_get_temp(struct thermal_zone_device *tz, int *temp)
+ 	const struct lvts_data *lvts_data = lvts_ctrl->lvts_data;
+ 	void __iomem *msr = lvts_sensor->msr;
+ 	u32 value;
+-	int rc;
++	int rc, i;
+ 
+ 	/*
+ 	 * Measurement registers:
+@@ -359,8 +410,24 @@ static int lvts_get_temp(struct thermal_zone_device *tz, int *temp)
+ 	 * 16	: Valid temperature
+ 	 * 15-0	: Raw temperature
+ 	 */
+-	rc = readl_poll_timeout(msr, value, value & BIT(16),
+-				LVTS_MSR_READ_WAIT_US, LVTS_MSR_READ_TIMEOUT_US);
++	for (i = 0; ; i++) {
++		rc = readl_poll_timeout(msr, value, value & BIT(16),
++					LVTS_MSR_READ_WAIT_US, LVTS_MSR_READ_TIMEOUT_US);
++		if (rc || !lvts_data->drop_echo ||
++		    (value & 0xffff) != (lvts_ctrl->calibration[lvts_sensor->id] & 0xffff))
++			break;
++		lvts_sensor->echo_drops++;
++		if (i == LVTS_ECHO_RETRIES) {
++			if (lvts_sensor->last_jiffies &&
++			    time_before(jiffies, lvts_sensor->last_jiffies +
++					msecs_to_jiffies(LVTS_LAST_GOOD_MAX_AGE_MS))) {
++				*temp = lvts_sensor->last_temp;
++				return 0;
++			}
++			return -EAGAIN;
++		}
++		usleep_range(LVTS_ECHO_RETRY_US, 2 * LVTS_ECHO_RETRY_US);
++	}
+ 
+ 	/*
+ 	 * As the thermal zone temperature will read before the
+@@ -377,6 +444,8 @@ static int lvts_get_temp(struct thermal_zone_device *tz, int *temp)
+ 		return -EAGAIN;
+ 
+ 	*temp = lvts_raw_to_temp(value, lvts_data);
++	lvts_sensor->last_temp = *temp;
++	lvts_sensor->last_jiffies = jiffies;
+ 
+ 	return 0;
+ }
+@@ -568,6 +637,16 @@ static irqreturn_t lvts_ctrl_irq_handler(struct lvts_ctrl *lvts_ctrl)
+ 	 */
+ 	value = readl(LVTS_MONINTSTS(lvts_ctrl->base));
+ 
++	if (value & LVTS_MONINTSTS_STAGE3) {
++		pr_crit("lvts: stage 3 (hardware reset) temperature reached on controller @%p\n",
++			lvts_ctrl->base);
++		/* no reset behind it (hw_reset_mode 1): report once, do not storm */
++		if (hw_reset_mode != 2)
++			writel(readl(LVTS_MONINT(lvts_ctrl->base)) & ~LVTS_MONINT_STAGE3,
++			       LVTS_MONINT(lvts_ctrl->base));
++		iret = IRQ_HANDLED;
++	}
++
+ 	/*
+ 	 * Let's figure out which sensors raised the interrupt
+ 	 *
+@@ -711,6 +790,7 @@ static int lvts_sensor_init(struct device *dev, struct lvts_ctrl *lvts_ctrl,
+ 	}
+ 
+ 	lvts_ctrl->valid_sensor_mask = lvts_ctrl_data->valid_sensor_mask;
++	lvts_ctrl->hwp_sensor = lvts_ctrl_data->hwp_sensor;
+ 
+ 	return 0;
+ }
+@@ -1442,6 +1522,159 @@ static int lvts_domain_init(struct device *dev, struct lvts_domain *lvts_td,
+ 	return lvts_debugfs_init(dev, lvts_td);
+ }
+ 
++
++/* TOPRGU thermal request: reset mode (true) or off (false), shared by both domains */
++static void lvts_rgu_thermal_reset(void __iomem *rgu, bool on)
++{
++	u32 mode, irq;
++
++	mutex_lock(&lvts_rgu_lock);
++	if (on ? lvts_rgu_users++ : --lvts_rgu_users) {
++		mutex_unlock(&lvts_rgu_lock);
++		return;
++	}
++	mode = readl(rgu + TOPRGU_REQ_MODE) & 0x00ffffff;
++	irq = readl(rgu + TOPRGU_REQ_IRQ_EN) & 0x00ffffff;
++	if (on) {
++		writel(irq & ~TOPRGU_REQ_THERMAL | TOPRGU_REQ_IRQ_KEY, rgu + TOPRGU_REQ_IRQ_EN);
++		writel(mode | TOPRGU_REQ_THERMAL | TOPRGU_REQ_MODE_KEY, rgu + TOPRGU_REQ_MODE);
++	} else {
++		writel(mode & ~TOPRGU_REQ_THERMAL | TOPRGU_REQ_MODE_KEY, rgu + TOPRGU_REQ_MODE);
++	}
++	mutex_unlock(&lvts_rgu_lock);
++}
++
++static void lvts_hwp_clear(struct lvts_domain *lvts_td)
++{
++	int i;
++
++	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
++		void __iomem *base = lvts_td->lvts_ctrl[i].base;
++
++		writel(readl(LVTS_MONINT(base)) & ~LVTS_MONINT_STAGE3, LVTS_MONINT(base));
++		writel(0, LVTS_PROTTC(base));
++	}
++}
++
++static void lvts_hwp_disarm(struct lvts_domain *lvts_td)
++{
++	if (!lvts_td->hwp_armed)
++		return;
++	if (hw_reset_mode == 2)
++		lvts_rgu_thermal_reset(lvts_td->rgu, false);
++	lvts_hwp_clear(lvts_td);
++	lvts_td->hwp_armed = false;
++}
++
++/* every described sensor must give sane readings before a reset threshold is armed */
++static bool lvts_hwp_sensors_sane(struct lvts_domain *lvts_td)
++{
++	int i, j, k, t;
++
++	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
++		struct lvts_ctrl *lvts_ctrl = &lvts_td->lvts_ctrl[i];
++
++		lvts_for_each_valid_sensor(j, lvts_ctrl) {
++			struct lvts_sensor *sn = &lvts_ctrl->sensors[j];
++
++			if (!sn->tz) {
++				if (j == lvts_ctrl->hwp_sensor)
++					return false;
++				continue;
++			}
++			for (k = 0; k < 3; k++) {
++				if (thermal_zone_get_temp(sn->tz, &t) || t < -20000 ||
++				    t > lvts_td->hwp_temp - 15000) {
++					dev_warn(lvts_td->dev, "%s: %d mC, not arming the thermal reset yet\n",
++						 thermal_zone_device_type(sn->tz), t);
++					return false;
++				}
++				msleep(20);
++			}
++		}
++	}
++	return true;
++}
++
++static void lvts_hwp_work(struct work_struct *work)
++{
++	struct lvts_domain *lvts_td = container_of(to_delayed_work(work),
++						   struct lvts_domain, hwp_work);
++	const struct lvts_data *lvts_data = lvts_td->lvts_ctrl[0].lvts_data;
++	u32 raw = lvts_temp_to_raw(lvts_td->hwp_temp, lvts_data) & 0x7fff;
++	int i;
++
++	if (!lvts_hwp_sensors_sane(lvts_td)) {
++		if (++lvts_td->hwp_tries < LVTS_HWP_TRIES)
++			schedule_delayed_work(&lvts_td->hwp_work, msecs_to_jiffies(LVTS_HWP_DELAY_MS));
++		else
++			dev_err(lvts_td->dev, "sensors not sane, hardware thermal reset NOT armed\n");
++		return;
++	}
++
++	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
++		void __iomem *base = lvts_td->lvts_ctrl[i].base;
++		u32 v = readl(LVTS_PROTCTL(base)) & ~(GENMASK(19, 16) | GENMASK(15, 0));
++
++		writel(v | LVTS_PROTCTL_SEL_SENSOR(lvts_td->lvts_ctrl[i].hwp_sensor), LVTS_PROTCTL(base));
++		writel(raw, LVTS_PROTTC(base));
++		writel(LVTS_MONINTSTS_STAGE3, LVTS_MONINTSTS(base));
++		writel(readl(LVTS_MONINT(base)) | LVTS_MONINT_STAGE3, LVTS_MONINT(base));
++	}
++
++	/* self-check with the reset still off: stage 3 must not be pending at a sane temperature */
++	msleep(1000);
++	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
++		if (readl(LVTS_MONINTSTS(lvts_td->lvts_ctrl[i].base)) & LVTS_MONINTSTS_STAGE3) {
++			lvts_hwp_clear(lvts_td);
++			dev_err(lvts_td->dev, "stage 3 pending right after arming (raw 0x%x): thermal reset NOT armed\n",
++				raw);
++			return;
++		}
++	}
++
++	if (hw_reset_mode == 2)
++		lvts_rgu_thermal_reset(lvts_td->rgu, true);
++	lvts_td->hwp_armed = true;
++	dev_info(lvts_td->dev, "hardware thermal %s armed at %d mC (raw 0x%x)\n",
++		 hw_reset_mode == 2 ? "reset" : "stage 3 interrupt (no reset)",
++		 lvts_td->hwp_temp, raw);
++}
++
++static void lvts_hwp_setup(struct device *dev, struct lvts_domain *lvts_td)
++{
++	struct device_node *np;
++	u32 t = 0;
++
++	if (!hw_reset_mode || !hw_reset_temp)
++		return;
++	of_property_read_u32(dev->of_node, "mediatek,hw-reset-temp-millicelsius", &t);
++	if (hw_reset_temp > 0)
++		t = hw_reset_temp;
++	if (!t)
++		return;
++	if (t < LVTS_HWP_MIN_TEMP || t > LVTS_HWP_MAX_TEMP) {
++		dev_err(dev, "hardware reset temperature %u mC out of range\n", t);
++		return;
++	}
++	np = of_parse_phandle(dev->of_node, "mediatek,toprgu", 0);
++	if (!np) {
++		dev_err(dev, "no mediatek,toprgu phandle: hardware thermal reset off\n");
++		return;
++	}
++	lvts_td->rgu = devm_of_iomap(dev, np, 0, NULL);
++	of_node_put(np);
++	if (IS_ERR(lvts_td->rgu)) {
++		lvts_td->rgu = NULL;
++		dev_err(dev, "cannot map the TOPRGU: hardware thermal reset off\n");
++		return;
++	}
++	lvts_td->dev = dev;
++	lvts_td->hwp_temp = t;
++	INIT_DELAYED_WORK(&lvts_td->hwp_work, lvts_hwp_work);
++	schedule_delayed_work(&lvts_td->hwp_work, msecs_to_jiffies(LVTS_HWP_DELAY_MS));
++}
++
+ static int lvts_probe(struct platform_device *pdev)
+ {
+ 	const struct lvts_data *lvts_data;
+@@ -1508,6 +1741,8 @@ static int lvts_probe(struct platform_device *pdev)
+ 
+ 	platform_set_drvdata(pdev, lvts_td);
+ 
++	lvts_hwp_setup(dev, lvts_td);
++
+ 	return 0;
+ }
+ 
+@@ -1518,6 +1753,11 @@ static void lvts_remove(struct platform_device *pdev)
+ 
+ 	lvts_td = platform_get_drvdata(pdev);
+ 
++	if (lvts_td->rgu) {
++		cancel_delayed_work_sync(&lvts_td->hwp_work);
++		lvts_hwp_disarm(lvts_td);
++	}
++
+ 	for (i = 0; i < lvts_td->num_lvts_ctrl; i++)
+ 		lvts_ctrl_set_enable(&lvts_td->lvts_ctrl[i], false);
+ }
+@@ -1840,6 +2080,107 @@ static const struct lvts_ctrl_data mt8192_lvts_ap_data_ctrl[] = {
+ 	}
+ };
+ 
++/*
++ * MT6893: the MT8192 controllers, sensors and calibration layout, plus the vendor
++ * hardware-reset sensor of each controller ("dominator_ts_idx") and filtered
++ * (periodic) mode on the AP domain too, which the stage 3 comparator needs.
++ */
++static const struct lvts_ctrl_data mt6893_lvts_mcu_data_ctrl[] = {
++	{
++		.lvts_sensor = {
++			{ .dt_id = MT8192_MCU_BIG_CPU0,
++			  .cal_offsets = { 0x04, 0x05, 0x06 } },
++			{ .dt_id = MT8192_MCU_BIG_CPU1,
++			  .cal_offsets = { 0x08, 0x09, 0x0a } }
++		},
++		VALID_SENSOR_MAP(1, 1, 0, 0),
++		.offset = 0x0,
++		.hwp_sensor = 1,
++		.mode = LVTS_MSR_FILTERED_MODE,
++	},
++	{
++		.lvts_sensor = {
++			{ .dt_id = MT8192_MCU_BIG_CPU2,
++			  .cal_offsets = { 0x0c, 0x0d, 0x0e } },
++			{ .dt_id = MT8192_MCU_BIG_CPU3,
++			  .cal_offsets = { 0x10, 0x11, 0x12 } }
++		},
++		VALID_SENSOR_MAP(1, 1, 0, 0),
++		.offset = 0x100,
++		.hwp_sensor = 0,
++		.mode = LVTS_MSR_FILTERED_MODE,
++	},
++	{
++		.lvts_sensor = {
++			{ .dt_id = MT8192_MCU_LITTLE_CPU0,
++			  .cal_offsets = { 0x14, 0x15, 0x16 } },
++			{ .dt_id = MT8192_MCU_LITTLE_CPU1,
++			  .cal_offsets = { 0x18, 0x19, 0x1a } },
++			{ .dt_id = MT8192_MCU_LITTLE_CPU2,
++			  .cal_offsets = { 0x1c, 0x1d, 0x1e } },
++			{ .dt_id = MT8192_MCU_LITTLE_CPU3,
++			  .cal_offsets = { 0x20, 0x21, 0x22 } }
++		},
++		VALID_SENSOR_MAP(1, 1, 1, 1),
++		.offset = 0x200,
++		.hwp_sensor = 1,
++		.mode = LVTS_MSR_FILTERED_MODE,
++	}
++};
++
++static const struct lvts_ctrl_data mt6893_lvts_ap_data_ctrl[] = {
++	{
++		.lvts_sensor = {
++			{ .dt_id = MT8192_AP_VPU0,
++			  .cal_offsets = { 0x24, 0x25, 0x26 } },
++			{ .dt_id = MT8192_AP_VPU1,
++			  .cal_offsets = { 0x28, 0x29, 0x2a } }
++		},
++		VALID_SENSOR_MAP(1, 1, 0, 0),
++		.offset = 0x0,
++		.hwp_sensor = 1,
++		.mode = LVTS_MSR_FILTERED_MODE,
++	},
++	{
++		.lvts_sensor = {
++			{ .dt_id = MT8192_AP_GPU0,
++			  .cal_offsets = { 0x2c, 0x2d, 0x2e } },
++			{ .dt_id = MT8192_AP_GPU1,
++			  .cal_offsets = { 0x30, 0x31, 0x32 } }
++		},
++		VALID_SENSOR_MAP(1, 1, 0, 0),
++		.offset = 0x100,
++		.hwp_sensor = 1,
++		.mode = LVTS_MSR_FILTERED_MODE,
++	},
++	{
++		.lvts_sensor = {
++			{ .dt_id = MT8192_AP_INFRA,
++			  .cal_offsets = { 0x34, 0x35, 0x36 } },
++			{ .dt_id = MT8192_AP_CAM,
++			  .cal_offsets = { 0x38, 0x39, 0x3a } },
++		},
++		VALID_SENSOR_MAP(1, 1, 0, 0),
++		.offset = 0x200,
++		.hwp_sensor = 0,
++		.mode = LVTS_MSR_FILTERED_MODE,
++	},
++	{
++		.lvts_sensor = {
++			{ .dt_id = MT8192_AP_MD0,
++			  .cal_offsets = { 0x3c, 0x3d, 0x3e } },
++			{ .dt_id = MT8192_AP_MD1,
++			  .cal_offsets = { 0x40, 0x41, 0x42 } },
++			{ .dt_id = MT8192_AP_MD2,
++			  .cal_offsets = { 0x44, 0x45, 0x46 } }
++		},
++		VALID_SENSOR_MAP(1, 1, 1, 0),
++		.offset = 0x300,
++		.hwp_sensor = 0,
++		.mode = LVTS_MSR_FILTERED_MODE,
++	}
++};
++
+ static const struct lvts_ctrl_data mt8195_lvts_mcu_data_ctrl[] = {
+ 	{
+ 		.lvts_sensor = {
+@@ -2130,6 +2471,38 @@ static const struct lvts_data mt8192_lvts_ap_data = {
+ 	.ops = &lvts_platform_ops_mt7988,
+ };
+ 
++static const struct lvts_data mt6893_lvts_mcu_data = {
++	.lvts_ctrl	= mt6893_lvts_mcu_data_ctrl,
++	.conn_cmd	= default_conn_cmds,
++	.init_cmd	= default_init_cmds,
++	.num_lvts_ctrl	= ARRAY_SIZE(mt6893_lvts_mcu_data_ctrl),
++	.num_conn_cmd	= ARRAY_SIZE(default_conn_cmds),
++	.num_init_cmd	= ARRAY_SIZE(default_init_cmds),
++	.temp_factor	= LVTS_COEFF_A_MT8195,
++	.temp_offset	= LVTS_COEFF_B_MT8195,
++	.gt_calib_bit_offset = 24,
++	.def_calibration = 35000,
++	.num_cal_offsets = LVTS_NUM_CAL_OFFSETS_MT7988,
++	.ops = &lvts_platform_ops_mt7988,
++	.drop_echo = true,
++};
++
++static const struct lvts_data mt6893_lvts_ap_data = {
++	.lvts_ctrl	= mt6893_lvts_ap_data_ctrl,
++	.conn_cmd	= default_conn_cmds,
++	.init_cmd	= default_init_cmds,
++	.num_lvts_ctrl	= ARRAY_SIZE(mt6893_lvts_ap_data_ctrl),
++	.num_conn_cmd	= ARRAY_SIZE(default_conn_cmds),
++	.num_init_cmd	= ARRAY_SIZE(default_init_cmds),
++	.temp_factor	= LVTS_COEFF_A_MT8195,
++	.temp_offset	= LVTS_COEFF_B_MT8195,
++	.gt_calib_bit_offset = 24,
++	.def_calibration = 35000,
++	.num_cal_offsets = LVTS_NUM_CAL_OFFSETS_MT7988,
++	.ops = &lvts_platform_ops_mt7988,
++	.drop_echo = true,
++};
++
+ static const struct lvts_data mt8195_lvts_mcu_data = {
+ 	.lvts_ctrl	= mt8195_lvts_mcu_data_ctrl,
+ 	.conn_cmd	= default_conn_cmds,
+@@ -2190,6 +2563,8 @@ static const struct of_device_id lvts_of_match[] = {
+ 	{ .compatible = "mediatek,mt8186-lvts", .data = &mt8186_lvts_data },
+ 	{ .compatible = "mediatek,mt8188-lvts-mcu", .data = &mt8188_lvts_mcu_data },
+ 	{ .compatible = "mediatek,mt8188-lvts-ap", .data = &mt8188_lvts_ap_data },
++	{ .compatible = "mediatek,mt6893-lvts-mcu", .data = &mt6893_lvts_mcu_data },
++	{ .compatible = "mediatek,mt6893-lvts-ap", .data = &mt6893_lvts_ap_data },
+ 	{ .compatible = "mediatek,mt8192-lvts-mcu", .data = &mt8192_lvts_mcu_data },
+ 	{ .compatible = "mediatek,mt8192-lvts-ap", .data = &mt8192_lvts_ap_data },
+ 	{ .compatible = "mediatek,mt8195-lvts-mcu", .data = &mt8195_lvts_mcu_data },
+-- 
+2.53.0
+

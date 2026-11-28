@@ -1,0 +1,191 @@
+From e956f3e8fe4f8341ceedfa19724c0d2b7c2b06df Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 07:23:40 +0100
+Subject: [PATCH 9/25] arm64: dts: mediatek: mt6893: describe the SPMI bus for
+ the mainline pmif driver
+
+Replace the vendor "mediatek,mt6885-pmif" node (unbound) with the mainline spmi-mtk-pmif binding
+("mediatek,mt6893-spmi", pmif + spmimst regions, the three PMIC clocks of our MT6893 clock driver) and
+the three MT6315 PMICs (usid 6, 7, 3) with mediatek,mt6315-regulator children. The regulators carry no
+constraints so they are only read. Existing vbuck phandles are kept for the vendor nodes that point at them.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/mediatek/mt6893.dtsi | 123 ++++++-----------------
+ 1 file changed, 28 insertions(+), 95 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/mediatek/mt6893.dtsi b/arch/arm64/boot/dts/mediatek/mt6893.dtsi
+index 7b27c855d..8ad09a4bf 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6893.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6893.dtsi
+@@ -5851,139 +5851,72 @@ i2c13: i2c13@11007000 {
+ 		phandle = <0x1b6>;
+ 	};
+ 	spmi_bus: spmi@10027000 {
+-		compatible = "mediatek,mt6885-pmif";
+-		reg = <0x00 0x10027000 0x00 0xe00 0x00 0x10027f00 0x00 0x8c 0x00 0x10029000 0x00 0x100>;
+-		reg-names = "pmif", "pmifmpu", "spmimst";
+-		interrupts = <0x00 0xdd 0x04>;
+-		interrupt-names = "pmif_irq";
+-		irq_event_en = <0x00 0x00 0x300000 0x100 0x00>;
+-		clocks = <&infracfg_ao 0x3 &infracfg_ao 0x2 &topckgen 0x22 &topckgen 0x8d &clk26m &topckgen 0x41 &clk26m &topckgen 0x8d>;
+-		clock-names = "pmif_sys_ck", "pmif_tmr_ck", "pmif_clk_mux", "pmif_clk_osc_d10", "pmif_clk26m", "spmimst_clk_mux", "spmimst_clk26m", "spmimst_clk_osc_d10";
+-		swinf_ch_start = <0x04>;
+-		ap_swinf_no = <0x02>;
++		/* mainline spmi-mtk-pmif binding; AP uses SWINF channel 2 like the vendor (ap_swinf_no = 2).
++		 * MT6315 regulators are listed without constraints: read-only, the core never sets them. */
++		compatible = "mediatek,mt6893-spmi";
++		reg = <0x00 0x10027000 0x00 0xe00>, <0x00 0x10029000 0x00 0x100>;
++		reg-names = "pmif", "spmimst";
++		clocks = <&infracfg_ao 1>, <&infracfg_ao 0>, <&topckgen 148>;
++		clock-names = "pmif_sys_ck", "pmif_tmr_ck", "spmimst_clk_mux";
+ 		#address-cells = <0x02>;
+ 		#size-cells = <0x00>;
+-		grpid = <0x0b>;
+ 		phandle = <0x1ba>;
+ 
+-		mt6315_6: mt6315@6 {
+-			compatible = "mediatek,mt6315", "mtk,spmi-pmic";
+-			reg = <0x06 0x00 0x0b 0x01>;
+-			#address-cells = <0x01>;
+-			#size-cells = <0x00>;
+-			phandle = <0x1bb>;
+-
+-			mt6315_6_regulator: mt6315_6_regulator {
+-				compatible = "mediatek,mt6315_6-regulator";
+-				interrupt-parent = <&pio>;
+-				interrupts = <0x01 0x04 0x01 0x00>;
+-				interrupt-controller;
+-				#interrupt-cells = <0x02>;
+-				phandle = <0x98>;
++		pmic@6 {
++			compatible = "mediatek,mt6315-regulator";
++			reg = <0x6 0x0>;
+ 
+-				mt6315_6_vbuck1: 6_vbuck1 {
++			regulators {
++				mt6315_6_vbuck1: vbuck1 {
+ 					regulator-name = "6_vbuck1";
+-					regulator-min-microvolt = <0x493e0>;
+-					regulator-max-microvolt = <0x123716>;
+-					regulator-enable-ramp-delay = <0x100>;
+ 					phandle = <0x6e>;
+ 				};
+-
+-				mt6315_6_vbuck3: 6_vbuck3 {
++				mt6315_6_vbuck3: vbuck3 {
+ 					regulator-name = "6_vbuck3";
+-					regulator-min-microvolt = <0x493e0>;
+-					regulator-max-microvolt = <0x123716>;
+-					regulator-enable-ramp-delay = <0x100>;
+ 					phandle = <0x1bc>;
+ 				};
+-
+-				mt6315_6_vbuck4: 6_vbuck4 {
++				mt6315_6_vbuck4: vbuck4 {
+ 					regulator-name = "6_vbuck4";
+-					regulator-min-microvolt = <0x493e0>;
+-					regulator-max-microvolt = <0x123716>;
+-					regulator-enable-ramp-delay = <0x100>;
+ 					phandle = <0x1bd>;
+ 				};
+ 			};
+ 		};
+ 
+-		mt6315_7: mt6315@7 {
+-			compatible = "mediatek,mt6315", "mtk,spmi-pmic";
+-			reg = <0x07 0x00 0x0b 0x01>;
+-			#address-cells = <0x01>;
+-			#size-cells = <0x00>;
+-			phandle = <0x1be>;
+-
+-			mt6315_7_regulator: mt6315_7_regulator {
+-				compatible = "mediatek,mt6315_7-regulator";
+-				interrupt-parent = <&pio>;
+-				interrupts = <0xa7 0x04 0xa7 0x00>;
+-				interrupt-controller;
+-				#interrupt-cells = <0x02>;
+-				phandle = <0x99>;
++		pmic@7 {
++			compatible = "mediatek,mt6315-regulator";
++			reg = <0x7 0x0>;
+ 
+-				mt6315_7_vbuck1: 7_vbuck1 {
++			regulators {
++				mt6315_7_vbuck1: vbuck1 {
+ 					regulator-name = "7_vbuck1";
+-					regulator-min-microvolt = <0x493e0>;
+-					regulator-max-microvolt = <0x123716>;
+-					regulator-enable-ramp-delay = <0x100>;
+ 					phandle = <0x9b>;
+ 				};
+-
+-				mt6315_7_vbuck3: 7_vbuck3 {
++				mt6315_7_vbuck3: vbuck3 {
+ 					regulator-name = "7_vbuck3";
+-					regulator-min-microvolt = <0x493e0>;
+-					regulator-max-microvolt = <0x123716>;
+-					regulator-enable-ramp-delay = <0x100>;
+ 					phandle = <0x6f>;
+ 				};
+-
+-				mt6315_7_vbuck4: 7_vbuck4 {
++				mt6315_7_vbuck4: vbuck4 {
+ 					regulator-name = "7_vbuck4";
+-					regulator-min-microvolt = <0x493e0>;
+-					regulator-max-microvolt = <0x123716>;
+-					regulator-enable-ramp-delay = <0x100>;
+ 					phandle = <0x1bf>;
+ 				};
+ 			};
+ 		};
+ 
+-		mt6315_3: mt6315@3 {
+-			compatible = "mediatek,mt6315", "mtk,spmi-pmic";
+-			reg = <0x03 0x00 0x0b 0x01>;
+-			#address-cells = <0x01>;
+-			#size-cells = <0x00>;
+-			phandle = <0x1c0>;
+-
+-			mt6315_3_regulator: mt6315_3_regulator {
+-				compatible = "mediatek,mt6315_3-regulator";
+-				interrupt-parent = <&pio>;
+-				interrupts = <0x02 0x04 0x02 0x00>;
+-				interrupt-controller;
+-				#interrupt-cells = <0x02>;
+-				phandle = <0x1c1>;
++		pmic@3 {
++			compatible = "mediatek,mt6315-regulator";
++			reg = <0x3 0x0>;
+ 
+-				mt6315_3_vbuck1: 3_vbuck1 {
++			regulators {
++				mt6315_3_vbuck1: vbuck1 {
+ 					regulator-name = "3_vbuck1";
+-					regulator-min-microvolt = <0x493e0>;
+-					regulator-max-microvolt = <0x123716>;
+-					regulator-enable-ramp-delay = <0x100>;
+ 					phandle = <0x1c2>;
+ 				};
+-
+-				mt6315_3_vbuck3: 3_vbuck3 {
++				mt6315_3_vbuck3: vbuck3 {
+ 					regulator-name = "3_vbuck3";
+-					regulator-min-microvolt = <0x493e0>;
+-					regulator-max-microvolt = <0x123716>;
+-					regulator-enable-ramp-delay = <0x100>;
+ 					phandle = <0x1c3>;
+ 				};
+-
+-				mt6315_3_vbuck4: 3_vbuck4 {
++				mt6315_3_vbuck4: vbuck4 {
+ 					regulator-name = "3_vbuck4";
+-					regulator-min-microvolt = <0x493e0>;
+-					regulator-max-microvolt = <0x123716>;
+-					regulator-enable-ramp-delay = <0x100>;
+ 					phandle = <0x1c4>;
+ 				};
+ 			};
+-- 
+2.53.0
+

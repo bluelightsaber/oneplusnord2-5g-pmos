@@ -58,7 +58,9 @@ echo "TIMEOUT=3600" | sudo -n tee $R/etc/screen-idle.conf >/dev/null
 for u in btop-console screen-idle; do sudo -n ln -sfn ../$u.service $R/etc/systemd/system/multi-user.target.wants/$u.service; done
 sudo -n rm -f $R/etc/systemd/system/getty.target.wants/getty@tty1.service
 # reboot target for MediaTek LK (TOPRGU nonrst2) as a systemd-shutdown hook + hold power 4 s => reboot to recovery.
-# Default target "recovery" while `boot` is not ours; set /etc/denniz-reboot-default to "normal" after flashing boot.
+# Default target "recovery": on denniz a warm reboot in mode 0 (normal) or 3 (fastboot) hangs LK for ~90 s until a
+# PMIC reset, after which LK boots `recovery` anyway (2026-11-19); mode 2 boots `recovery` in ~6 s. `recovery` is the
+# production slot.
 B=$N/repo/config/reboot
 sudo -n install -D -m 755 $B/denniz-reboot-mode $R/usr/local/sbin/denniz-reboot-mode
 sudo -n mkdir -p $R/usr/lib/systemd/system-shutdown
@@ -69,6 +71,8 @@ sudo -n ln -sfn ../powerkey-rescue.service $R/etc/systemd/system/multi-user.targ
 echo "${REBOOT_DEFAULT:-recovery}" | sudo -n tee $R/etc/denniz-reboot-default >/dev/null
 # SSH login banner (live status + how the server works)
 sudo -n install -D -m 644 $N/repo/config/motd/99-denniz-welcome${WELCOME_LANG:+.$WELCOME_LANG}.sh $R/etc/profile.d/99-denniz-welcome.sh
+sudo -n install -D -m 644 $N/repo/config/motd/15-denniz-locale.sh $R/etc/profile.d/15-denniz-locale.sh   # export LANG (btop)
+sudo -n install -D -m 644 $N/repo/config/polkit/50-denniz-nm-wheel.rules $R/etc/polkit-1/rules.d/50-denniz-nm-wheel.rules   # nmtui/nmcli over SSH for wheel
 sudo -n truncate -s 0 $R/etc/motd 2>/dev/null || true
 sudo -n tar -C $R --numeric-owner --exclude=./proc/* --exclude=./sys/* --exclude=./dev/* --exclude=./boot/* \
   --exclude=./lib/modules/* --exclude=./usr/lib/modules/* -czf $N/images/pmos-root.tgz .

@@ -1,0 +1,12 @@
+[Unit]
+Description=MT6893 CPU DVFS (SPMI, MT6315 rails, MCUPM cpufreq + EEM)
+After=systemd-modules-load.service
+Before=charge-limit.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/denniz-cpufreq
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+// /etc/polkit-1/rules.d/50-denniz-nm-wheel.rules
+// Headless server: members of wheel (the sudo users) may control NetworkManager from SSH sessions
+// (nmtui/nmcli scan, connect, edit). Without this, polkit asks for auth that no SSH agent can answer.
+polkit.addRule(function(action, subject) {
+    if (action.id.indexOf("org.freedesktop.NetworkManager.") == 0 && subject.isInGroup("wheel")) {
+        return polkit.Result.YES;
+    }
+});

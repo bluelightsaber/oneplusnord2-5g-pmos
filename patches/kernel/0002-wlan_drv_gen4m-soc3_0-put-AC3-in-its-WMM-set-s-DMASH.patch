@@ -1,0 +1,59 @@
+From 7fd8c7e7754e3d194c4046ded9ed09d61fab9376 Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Thu, 19 Nov 2026 05:15:31 +0100
+Subject: [PATCH 2/25] wlan_drv_gen4m: soc3_0: put AC3 in its WMM set's
+ DMASHDL group
+
+On denniz (MT6893) every data frame goes through WFDMA1 TX0 (the priority
+ring 2 is not used), so DMASHDL charges AC3/VO frames (EAPOL, TCP control
+packets) to the ring's group 0 while the MAC refunds them to group 2. Group 0
+drifted up by ~20 pages a minute under load until it reached its max quota
+(0x15d); DMASHDL then stopped fetching TX0 and Wi-Fi TX hung (ring full, DMA
+idle, gateway unreachable) every 4-17 minutes on 5 GHz.
+
+Map AC03/AC13/AC23/AC33 to the group of the other ACs of their WMM set, so
+charge and refund hit the same group. 60 min live test at ~62 MB/s on 5 GHz:
+no drift, no hang, no Tx timeout.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../wlan_drv_gen4m/include/chips/hal_dmashdl_soc3_0.h | 11 +++++++----
+ 1 file changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/include/chips/hal_dmashdl_soc3_0.h b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/include/chips/hal_dmashdl_soc3_0.h
+index 78601f4cd..21e5bd825 100644
+--- a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/include/chips/hal_dmashdl_soc3_0.h
++++ b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/include/chips/hal_dmashdl_soc3_0.h
+@@ -83,22 +83,25 @@
+ #define MT6885_DMASHDL_GROUP_13_MIN_QUOTA              (0x0)
+ #define MT6885_DMASHDL_GROUP_14_MIN_QUOTA              (0x0)
+ #define MT6885_DMASHDL_GROUP_15_MIN_QUOTA              (0x0)
++/* denniz: AC3 in its WMM set's DMASHDL group (was group 2): pages charged to
++ * group 0 came back to group 2 until group 0 hit its max quota and TX stalled.
++ */
+ #define MT6885_DMASHDL_QUEUE_0_TO_GROUP                (0x0)   /* LMAC AC00 */
+ #define MT6885_DMASHDL_QUEUE_1_TO_GROUP                (0x0)   /* LMAC AC01 */
+ #define MT6885_DMASHDL_QUEUE_2_TO_GROUP                (0x0)   /* LMAC AC02 */
+-#define MT6885_DMASHDL_QUEUE_3_TO_GROUP                (0x2)   /* LMAC AC03 */
++#define MT6885_DMASHDL_QUEUE_3_TO_GROUP                (0x0)   /* LMAC AC03 */
+ #define MT6885_DMASHDL_QUEUE_4_TO_GROUP                (0x1)   /* LMAC AC10 */
+ #define MT6885_DMASHDL_QUEUE_5_TO_GROUP                (0x1)   /* LMAC AC11 */
+ #define MT6885_DMASHDL_QUEUE_6_TO_GROUP                (0x1)   /* LMAC AC12 */
+-#define MT6885_DMASHDL_QUEUE_7_TO_GROUP                (0x2)   /* LMAC AC13 */
++#define MT6885_DMASHDL_QUEUE_7_TO_GROUP                (0x1)   /* LMAC AC13 */
+ #define MT6885_DMASHDL_QUEUE_8_TO_GROUP                (0x0)   /* LMAC AC20 */
+ #define MT6885_DMASHDL_QUEUE_9_TO_GROUP                (0x0)   /* LMAC AC21 */
+ #define MT6885_DMASHDL_QUEUE_10_TO_GROUP               (0x0)   /* LMAC AC22 */
+-#define MT6885_DMASHDL_QUEUE_11_TO_GROUP               (0x2)   /* LMAC AC23 */
++#define MT6885_DMASHDL_QUEUE_11_TO_GROUP               (0x0)   /* LMAC AC23 */
+ #define MT6885_DMASHDL_QUEUE_12_TO_GROUP               (0x1)   /* LMAC AC30 */
+ #define MT6885_DMASHDL_QUEUE_13_TO_GROUP               (0x1)   /* LMAC AC31 */
+ #define MT6885_DMASHDL_QUEUE_14_TO_GROUP               (0x1)   /* LMAC AC32 */
+-#define MT6885_DMASHDL_QUEUE_15_TO_GROUP               (0x2)   /* LMAC AC33 */
++#define MT6885_DMASHDL_QUEUE_15_TO_GROUP               (0x1)   /* LMAC AC33 */
+ #define MT6885_DMASHDL_QUEUE_16_TO_GROUP               (0x0)   /* ALTX */
+ #define MT6885_DMASHDL_QUEUE_17_TO_GROUP               (0x0)   /* BMC */
+ #define MT6885_DMASHDL_QUEUE_18_TO_GROUP               (0x0)   /* BCN */
+-- 
+2.53.0
+

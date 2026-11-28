@@ -1,0 +1,193 @@
+From 2c214cceed59abf52efa1db35f3c04444af27f89 Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 09:53:38 +0100
+Subject: [PATCH 25/25] thermal: mediatek: lvts: add a sensor-confirmed reset
+ mode for stage 3
+
+At idle the MT6893 stage 3 comparator trips every few hours on a single
+bogus sample: the dump shows the selected sensor at 36 C against a 117 C
+threshold. The vendor 2-of-4 sample filter cannot be used to hide it, as it
+averages the calibration-word echo samples into the readings (-110 C).
+
+Add hw_reset_mode=3: the TOPRGU thermal request stays in interrupt mode,
+and on stage 3 the driver reads the controller sensors five times, 2 ms
+apart, skipping invalid samples and calibration echoes. It restarts the
+system only if at least three rounds are within 5 C of the threshold;
+otherwise it logs the event and re-arms stage 3 after 5 s. Also name the
+domain (mcu/ap) in the stage 3 dump.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/thermal/mediatek/lvts_thermal.c | 86 +++++++++++++++++++++++--
+ 1 file changed, 81 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/thermal/mediatek/lvts_thermal.c b/drivers/thermal/mediatek/lvts_thermal.c
+index 75e97fbe7..dac3cd731 100644
+--- a/drivers/thermal/mediatek/lvts_thermal.c
++++ b/drivers/thermal/mediatek/lvts_thermal.c
+@@ -7,6 +7,7 @@
+ #include <linux/clk.h>
+ #include <linux/clk-provider.h>
+ #include <linux/delay.h>
++#include <linux/reboot.h>
+ #include <linux/debugfs.h>
+ #include <linux/init.h>
+ #include <linux/interrupt.h>
+@@ -133,13 +134,25 @@
+ #define LVTS_HWP_TRIES			6
+ #define LVTS_HWP_MIN_TEMP		50000
+ #define LVTS_HWP_MAX_TEMP		125000
++/*
++ * hw_reset_mode 3: the stage 3 comparator sometimes trips on one bogus sample
++ * (selected sensor reading ~36 C against a 117 C threshold). The TOPRGU stays
++ * in interrupt mode and the driver resets only when the sensors confirm it:
++ * at least LVTS_HWP_CONFIRM_NEED of LVTS_HWP_CONFIRM_ROUNDS reads (2 ms apart,
++ * calibration echoes and invalid samples skipped) within LVTS_HWP_CONFIRM_MARGIN
++ * of the threshold. Otherwise the event is logged and stage 3 is re-armed.
++ */
++#define LVTS_HWP_CONFIRM_ROUNDS		5
++#define LVTS_HWP_CONFIRM_NEED		3
++#define LVTS_HWP_CONFIRM_MARGIN		5000
++#define LVTS_HWP_REARM_MS		5000
+ 
+ static int hw_reset_temp = -1;
+ module_param(hw_reset_temp, int, 0444);
+ MODULE_PARM_DESC(hw_reset_temp, "Hardware thermal reset threshold in mC (-1: from DT, 0: off)");
+ static int hw_reset_mode = 2;
+ module_param(hw_reset_mode, int, 0444);
+-MODULE_PARM_DESC(hw_reset_mode, "0: off, 1: arm the stage 3 interrupt only (log, no reset), 2: reset");
++MODULE_PARM_DESC(hw_reset_mode, "0: off, 1: arm the stage 3 interrupt only (log, no reset), 2: hardware reset, 3: reset only if the sensors confirm the temperature");
+ static DEFINE_MUTEX(lvts_rgu_lock);
+ static int lvts_rgu_users;
+ 
+@@ -226,6 +239,9 @@ struct lvts_ctrl {
+ 	int low_thresh;
+ 	int high_thresh;
+ 	int hwp_sensor;
++	int hwp_temp;
++	unsigned int hwp_spurious;
++	struct delayed_work hwp_rearm;
+ };
+ 
+ struct lvts_domain {
+@@ -573,8 +589,8 @@ static void lvts_hwp_dump(struct lvts_ctrl *lvts_ctrl, u32 sts)
+ 	u32 msr[4], imm[4];
+ 	int k, i;
+ 
+-	pr_crit("lvts: stage 3 ctrl +0x%03lx sts 0x%08x protctl 0x%08x prottc 0x%04x (%d mC) hwp_sensor %d\n",
+-		(unsigned long)b & 0xfff, sts, readl(LVTS_PROTCTL(b)), readl(LVTS_PROTTC(b)) & 0xffff,
++	pr_crit("lvts: stage 3 %s ctrl +0x%03lx sts 0x%08x protctl 0x%08x prottc 0x%04x (%d mC) hwp_sensor %d\n",
++		d->num_lvts_ctrl == 3 ? "mcu" : "ap", (unsigned long)b & 0xfff, sts, readl(LVTS_PROTCTL(b)), readl(LVTS_PROTTC(b)) & 0xffff,
+ 		lvts_raw_to_temp(readl(LVTS_PROTTC(b)) & 0xffff, d), lvts_ctrl->hwp_sensor);
+ 	for (k = 0; k < 2; k++) {
+ 		for (i = 0; i < 4; i++) {
+@@ -594,6 +610,44 @@ static void lvts_hwp_dump(struct lvts_ctrl *lvts_ctrl, u32 sts)
+ 	}
+ }
+ 
++/* hottest valid reading of the controller in each round; true if enough rounds are near the threshold */
++static bool lvts_hwp_confirm(struct lvts_ctrl *lvts_ctrl, int *hottest)
++{
++	int k, j, hot = 0;
++
++	*hottest = INT_MIN;
++	for (k = 0; k < LVTS_HWP_CONFIRM_ROUNDS; k++) {
++		int max = INT_MIN;
++
++		lvts_for_each_valid_sensor(j, lvts_ctrl) {
++			u32 v = readl(lvts_ctrl->sensors[j].msr);
++			u32 raw = v & 0xffff;
++			int t;
++
++			if (!(v & BIT(16)) || !raw || raw == (lvts_ctrl->calibration[j] & 0xffff))
++				continue;
++			t = lvts_raw_to_temp(raw, lvts_ctrl->lvts_data);
++			if (t > max)
++				max = t;
++		}
++		if (max > *hottest)
++			*hottest = max;
++		if (max >= lvts_ctrl->hwp_temp - LVTS_HWP_CONFIRM_MARGIN)
++			hot++;
++		usleep_range(2000, 2500);
++	}
++	return hot >= LVTS_HWP_CONFIRM_NEED;
++}
++
++static void lvts_hwp_rearm_work(struct work_struct *work)
++{
++	struct lvts_ctrl *lvts_ctrl = container_of(to_delayed_work(work), struct lvts_ctrl, hwp_rearm);
++	void __iomem *base = lvts_ctrl->base;
++
++	writel(LVTS_MONINTSTS_STAGE3, LVTS_MONINTSTS(base));
++	writel(readl(LVTS_MONINT(base)) | LVTS_MONINT_STAGE3, LVTS_MONINT(base));
++}
++
+ static irqreturn_t lvts_ctrl_irq_handler(struct lvts_ctrl *lvts_ctrl)
+ {
+ 	irqreturn_t iret = IRQ_NONE;
+@@ -674,10 +728,23 @@ static irqreturn_t lvts_ctrl_irq_handler(struct lvts_ctrl *lvts_ctrl)
+ 		pr_crit("lvts: stage 3 (hardware reset) temperature reached on controller @%p\n",
+ 			lvts_ctrl->base);
+ 		lvts_hwp_dump(lvts_ctrl, value);
+-		/* no reset behind it (hw_reset_mode 1): report once, do not storm */
++		if (hw_reset_mode == 3) {
++			int t;
++
++			if (lvts_hwp_confirm(lvts_ctrl, &t)) {
++				pr_emerg("lvts: stage 3 confirmed by the sensors (%d mC): emergency restart\n", t);
++				emergency_restart();
++			}
++			lvts_ctrl->hwp_spurious++;
++			pr_warn("lvts: stage 3 not confirmed (hottest %d mC, threshold %d mC): ignored, %u so far, re-armed in %d ms\n",
++				t, lvts_ctrl->hwp_temp, lvts_ctrl->hwp_spurious, LVTS_HWP_REARM_MS);
++		}
++		/* no hardware reset behind it (modes 1 and 3): do not storm */
+ 		if (hw_reset_mode != 2)
+ 			writel(readl(LVTS_MONINT(lvts_ctrl->base)) & ~LVTS_MONINT_STAGE3,
+ 			       LVTS_MONINT(lvts_ctrl->base));
++		if (hw_reset_mode == 3)
++			schedule_delayed_work(&lvts_ctrl->hwp_rearm, msecs_to_jiffies(LVTS_HWP_REARM_MS));
+ 		iret = IRQ_HANDLED;
+ 	}
+ 
+@@ -1612,11 +1679,17 @@ static void lvts_hwp_clear(struct lvts_domain *lvts_td)
+ 
+ static void lvts_hwp_disarm(struct lvts_domain *lvts_td)
+ {
++	int i;
++
+ 	if (!lvts_td->hwp_armed)
+ 		return;
+ 	if (hw_reset_mode == 2)
+ 		lvts_rgu_thermal_reset(lvts_td->rgu, false);
+ 	lvts_hwp_clear(lvts_td);
++	if (hw_reset_mode == 3)
++		for (i = 0; i < lvts_td->num_lvts_ctrl; i++)
++			cancel_delayed_work_sync(&lvts_td->lvts_ctrl[i].hwp_rearm);
++	lvts_hwp_clear(lvts_td);
+ 	lvts_td->hwp_armed = false;
+ }
+ 
+@@ -1672,6 +1745,8 @@ static void lvts_hwp_work(struct work_struct *work)
+ 		void __iomem *base = lvts_td->lvts_ctrl[i].base;
+ 		u32 v = readl(LVTS_PROTCTL(base)) & ~(GENMASK(19, 16) | GENMASK(15, 0));
+ 
++		lvts_td->lvts_ctrl[i].hwp_temp = lvts_td->hwp_temp;
++		INIT_DELAYED_WORK(&lvts_td->lvts_ctrl[i].hwp_rearm, lvts_hwp_rearm_work);
+ 		writel(v | LVTS_PROTCTL_SEL_SENSOR(lvts_td->lvts_ctrl[i].hwp_sensor), LVTS_PROTCTL(base));
+ 		writel(raw, LVTS_PROTTC(base));
+ 		writel(LVTS_MONINTSTS_STAGE3, LVTS_MONINTSTS(base));
+@@ -1693,7 +1768,8 @@ static void lvts_hwp_work(struct work_struct *work)
+ 		lvts_rgu_thermal_reset(lvts_td->rgu, true);
+ 	lvts_td->hwp_armed = true;
+ 	dev_info(lvts_td->dev, "hardware thermal %s armed at %d mC (raw 0x%x)\n",
+-		 hw_reset_mode == 2 ? "reset" : "stage 3 interrupt (no reset)",
++		 hw_reset_mode == 2 ? "reset" : hw_reset_mode == 3 ? "stage 3 interrupt (sensor-confirmed reset)" :
++		 "stage 3 interrupt (no reset)",
+ 		 lvts_td->hwp_temp, raw);
+ }
+ 
+-- 
+2.53.0
+

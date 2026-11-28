@@ -1,0 +1,155 @@
+From 860dd662c9dd018e222efc1e93938476bed705a3 Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 15:15:28 +0100
+Subject: [PATCH 15/25] cpufreq: mt6893-mcupm: run EEM INIT02 from a delayed
+ work, with retries
+
+INIT02 started right after the MCUPM DVFS start returns zero VOP codes for
+one region per detector (rejected by the plausibility check). Run it 3 s
+later from the monitor work instead, retry failed detectors up to 3 times,
+and reset the per-detector state before every run.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/cpufreq/mt6893-mcupm-cpufreq.c | 57 +++++++++++++++++++++-----
+ 1 file changed, 46 insertions(+), 11 deletions(-)
+
+diff --git a/drivers/cpufreq/mt6893-mcupm-cpufreq.c b/drivers/cpufreq/mt6893-mcupm-cpufreq.c
+index c51ff81a9..17a3166c0 100644
+--- a/drivers/cpufreq/mt6893-mcupm-cpufreq.c
++++ b/drivers/cpufreq/mt6893-mcupm-cpufreq.c
+@@ -158,6 +158,8 @@ static const u32 mt6893_cci_lv1[128] = {
+ #define EEM_VMAX		0x99
+ #define EEM_VMIN		0x18
+ #define EEM_MON_MS		1000
++#define EEM_START_MS		3000	/* INIT02 right after the MCUPM start reads zeros */
++#define EEM_TRIES		3
+ 
+ struct eem_det {
+ 	const char *name;
+@@ -200,6 +202,8 @@ struct mcupm_cpufreq {
+ 	void __iomem *eem;
+ 	u32 efuse[EEM_NR_EFUSE];
+ 	struct delayed_work eem_mon;
++	unsigned int eem_try;
++	bool eem_ready;
+ 	bool eem_applied;
+ };
+ 
+@@ -435,6 +439,8 @@ static int eem_init02_phase(struct eem_det *d, unsigned int id, unsigned int ph)
+ 		return -EIO;
+ 	}
+ 	v = eem_r(EEM_VDESIGN30);
++	dev_dbg(mcf->dev, "EEM %s INIT02%u OPP%u-%u pct %u/%u: VDESIGN30 0x%08x\n",
++		d->name, ph, s, t, d->pct[s], d->pct[t], v);
+ 	d->volt[s] = v & 0xff;
+ 	d->volt[t] = (v >> 8) & 0xff;
+ 	for (i = s + 1; i < t; i++)
+@@ -446,10 +452,17 @@ static int eem_init02_phase(struct eem_det *d, unsigned int id, unsigned int ph)
+ 
+ static int eem_run_det(struct eem_det *d, unsigned int id)
+ {
+-	unsigned int ph = d->top, i;
++	unsigned int ph, i;
+ 	int ret;
+ 
++	memset(d->str, 0, sizeof(d->str));
++	memset(d->end, 0, sizeof(d->end));
++	memset(d->fnd, 0, sizeof(d->fnd));
++	memset(d->volt, 0, sizeof(d->volt));
++	d->top = 0;
++	d->ok = false;
+ 	eem_freq_table(d, id);
++	ph = d->top;
+ 	for (;;) {	/* highest region index down to INIT020 */
+ 		if (d->fnd[ph]) {
+ 			ret = eem_init02_phase(d, id, ph);
+@@ -529,12 +542,19 @@ static void eem_update(struct eem_det *d, unsigned int id, int offset)
+ 		 d->pmic[15] * 625 / 100, d->orig[15] * 625 / 100);
+ }
+ 
+-/* software stand-in for the vendor monitor mode */
++static void eem_init_fn(struct work_struct *w);
++
++/* software stand-in for the vendor monitor mode (the first runs do INIT02) */
+ static void eem_mon_fn(struct work_struct *w)
+ {
+ 	unsigned int id;
+ 	int off;
+ 
++	if (!mcf->eem_ready) {
++		eem_init_fn(w);
++		return;
++	}
++
+ 	for (id = 0; id < EEM_NR_DET; id++) {
+ 		if (!eem_dets[id].ok)
+ 			continue;
+@@ -545,18 +565,18 @@ static void eem_mon_fn(struct work_struct *w)
+ 	schedule_delayed_work(&mcf->eem_mon, msecs_to_jiffies(EEM_MON_MS));
+ }
+ 
+-static void eem_start(void)
++static void eem_init_fn(struct work_struct *w)
+ {
+ 	unsigned int id, i;
+ 	int ret, n = 0;
+ 
+-	ret = eem_read_picachu();
+-	if (ret)
+-		return;
+-	eem_margin = clamp(eem_margin, 0, 16);
+ 	for (id = 0; id < EEM_NR_DET; id++) {
+ 		struct eem_det *d = &eem_dets[id];
+ 
++		if (d->ok) {
++			n++;
++			continue;
++		}
+ 		ret = eem_run_det(d, id);
+ 		if (ret)
+ 			continue;
+@@ -566,21 +586,36 @@ static void eem_start(void)
+ 				   "EEM %s %2u %4u MHz code 0x%02x default 0x%02x\n",
+ 				d->name, i, d->freq[i], d->volt[i], d->orig[i]);
+ 	}
+-	dev_info(mcf->dev, "EEM: %d/%d detectors ok (FT_PGM %u), mode %d, margin %d\n",
+-		 n, EEM_NR_DET, mcf->efuse[0] & 0xff, eem, eem_margin);
++	dev_info(mcf->dev, "EEM: %d/%d detectors ok (FT_PGM %u), mode %d, margin %d, try %u\n",
++		 n, EEM_NR_DET, mcf->efuse[0] & 0xff, eem, eem_margin, mcf->eem_try + 1);
++	if (n < EEM_NR_DET && ++mcf->eem_try < EEM_TRIES) {
++		schedule_delayed_work(&mcf->eem_mon, msecs_to_jiffies(EEM_START_MS));
++		return;
++	}
+ 	if (n && eem == 2) {
+-		INIT_DELAYED_WORK(&mcf->eem_mon, eem_mon_fn);
++		mcf->eem_ready = true;
+ 		schedule_delayed_work(&mcf->eem_mon, 0);
+ 	}
+ }
+ 
++static void eem_start(void)
++{
++	if (eem_read_picachu())
++		return;
++	eem_margin = clamp(eem_margin, 0, 16);
++	INIT_DELAYED_WORK(&mcf->eem_mon, eem_mon_fn);
++	schedule_delayed_work(&mcf->eem_mon, msecs_to_jiffies(EEM_START_MS));
++}
++
+ static void eem_stop(void)
+ {
+ 	unsigned int id;
+ 
+-	if (!mcf->eem || eem != 2 || !mcf->eem_applied)
++	if (!mcf->eem || !mcf->eem_mon.work.func)
+ 		return;
+ 	cancel_delayed_work_sync(&mcf->eem_mon);
++	if (eem != 2 || !mcf->eem_applied)
++		return;
+ 	for (id = 0; id < EEM_NR_DET; id++)
+ 		if (eem_dets[id].ok)
+ 			eem_set_tbl(id, eem_dets[id].orig);
+-- 
+2.53.0
+

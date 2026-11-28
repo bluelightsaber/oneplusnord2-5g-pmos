@@ -1,0 +1,70 @@
+From 621269be1284afb25bbd5fd12554242204c3f531 Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 20:31:52 +0100
+Subject: [PATCH 24/25] thermal: mediatek: lvts: dump the controller and raw
+ samples on stage 3
+
+Two stage 3 events happened at idle (one reset the SoC). Log the controller,
+the protection setup and the raw MSR/immediate values of all four sensor
+slots, now and 1 ms later, to tell a real over-temperature from a glitch.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/thermal/mediatek/lvts_thermal.c | 34 +++++++++++++++++++++++++
+ 1 file changed, 34 insertions(+)
+
+diff --git a/drivers/thermal/mediatek/lvts_thermal.c b/drivers/thermal/mediatek/lvts_thermal.c
+index 934bcf651..75e97fbe7 100644
+--- a/drivers/thermal/mediatek/lvts_thermal.c
++++ b/drivers/thermal/mediatek/lvts_thermal.c
+@@ -561,6 +561,39 @@ static int lvts_set_trips(struct thermal_zone_device *tz, int low, int high)
+ 	return 0;
+ }
+ 
++/*
++ * Stage 3 diagnostics: which controller (page offset of its registers: 0x000/0x100/0x200/0x300), the
++ * protection setup, and the raw MSR / immediate values of all four sensor slots, twice (now and 1 ms later),
++ * to tell a real over-temperature from a glitched sample.
++ */
++static void lvts_hwp_dump(struct lvts_ctrl *lvts_ctrl, u32 sts)
++{
++	void __iomem *b = lvts_ctrl->base;
++	const struct lvts_data *d = lvts_ctrl->lvts_data;
++	u32 msr[4], imm[4];
++	int k, i;
++
++	pr_crit("lvts: stage 3 ctrl +0x%03lx sts 0x%08x protctl 0x%08x prottc 0x%04x (%d mC) hwp_sensor %d\n",
++		(unsigned long)b & 0xfff, sts, readl(LVTS_PROTCTL(b)), readl(LVTS_PROTTC(b)) & 0xffff,
++		lvts_raw_to_temp(readl(LVTS_PROTTC(b)) & 0xffff, d), lvts_ctrl->hwp_sensor);
++	for (k = 0; k < 2; k++) {
++		for (i = 0; i < 4; i++) {
++			msr[i] = readl(LVTS_MSR0(b) + 4 * i) & 0xffff;
++			imm[i] = readl(LVTS_IMMD0(b) + 4 * i) & 0xffff;
++		}
++		pr_crit("lvts: stage 3 %s msr %04x %04x %04x %04x (%d %d %d %d mC) imm %04x %04x %04x %04x (%d %d %d %d mC)\n",
++			k ? "+1ms" : "now ",
++			msr[0], msr[1], msr[2], msr[3],
++			lvts_raw_to_temp(msr[0], d), lvts_raw_to_temp(msr[1], d),
++			lvts_raw_to_temp(msr[2], d), lvts_raw_to_temp(msr[3], d),
++			imm[0], imm[1], imm[2], imm[3],
++			lvts_raw_to_temp(imm[0], d), lvts_raw_to_temp(imm[1], d),
++			lvts_raw_to_temp(imm[2], d), lvts_raw_to_temp(imm[3], d));
++		if (!k)
++			mdelay(1);
++	}
++}
++
+ static irqreturn_t lvts_ctrl_irq_handler(struct lvts_ctrl *lvts_ctrl)
+ {
+ 	irqreturn_t iret = IRQ_NONE;
+@@ -640,6 +673,7 @@ static irqreturn_t lvts_ctrl_irq_handler(struct lvts_ctrl *lvts_ctrl)
+ 	if (value & LVTS_MONINTSTS_STAGE3) {
+ 		pr_crit("lvts: stage 3 (hardware reset) temperature reached on controller @%p\n",
+ 			lvts_ctrl->base);
++		lvts_hwp_dump(lvts_ctrl, value);
+ 		/* no reset behind it (hw_reset_mode 1): report once, do not storm */
+ 		if (hw_reset_mode != 2)
+ 			writel(readl(LVTS_MONINT(lvts_ctrl->base)) & ~LVTS_MONINT_STAGE3,
+-- 
+2.53.0
+

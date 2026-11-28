@@ -1,0 +1,47 @@
+From dbf3085496f91d50d8d3806732670d03b2528204 Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 21:03:50 +0100
+Subject: [PATCH 22/25] thermal: mediatek: lvts: map the TOPRGU without
+ requesting the region
+
+mtk-wdt already owns 0x10007000, so devm_of_iomap() failed with -EBUSY and the
+hardware thermal reset was never armed. Only two registers are touched, under
+a mutex.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/thermal/mediatek/lvts_thermal.c | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/thermal/mediatek/lvts_thermal.c b/drivers/thermal/mediatek/lvts_thermal.c
+index 53985158a..934bcf651 100644
+--- a/drivers/thermal/mediatek/lvts_thermal.c
++++ b/drivers/thermal/mediatek/lvts_thermal.c
+@@ -1666,7 +1666,9 @@ static void lvts_hwp_work(struct work_struct *work)
+ static void lvts_hwp_setup(struct device *dev, struct lvts_domain *lvts_td)
+ {
+ 	struct device_node *np;
++	struct resource res;
+ 	u32 t = 0;
++	int ret;
+ 
+ 	if (!hw_reset_mode || !hw_reset_temp)
+ 		return;
+@@ -1684,9 +1686,12 @@ static void lvts_hwp_setup(struct device *dev, struct lvts_domain *lvts_td)
+ 		dev_err(dev, "no mediatek,toprgu phandle: hardware thermal reset off\n");
+ 		return;
+ 	}
+-	lvts_td->rgu = devm_of_iomap(dev, np, 0, NULL);
++	/* mtk-wdt owns the TOPRGU region: map it without requesting it (two registers, mutex-guarded) */
++	ret = of_address_to_resource(np, 0, &res);
+ 	of_node_put(np);
+-	if (IS_ERR(lvts_td->rgu)) {
++	if (!ret)
++		lvts_td->rgu = devm_ioremap(dev, res.start, resource_size(&res));
++	if (ret || !lvts_td->rgu) {
+ 		lvts_td->rgu = NULL;
+ 		dev_err(dev, "cannot map the TOPRGU: hardware thermal reset off\n");
+ 		return;
+-- 
+2.53.0
+

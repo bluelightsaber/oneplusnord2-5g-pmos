@@ -1,0 +1,287 @@
+From d7c5c5f09218cdf9fda672c2a487621a9d15a334 Mon Sep 17 00:00:00 2001
+From: bluelightsaber <bluelightsaber@users.noreply.github.com>
+Date: Thu, 19 Nov 2026 10:53:05 +0100
+Subject: [PATCH 3/25] wlan_drv_gen4m: demote CHOPIN bring-up prints to
+ pr_debug
+
+They flood the kernel log (and the log_store buffer LK keeps across resets) with one line per
+received data packet and scan result.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../wlan_drv_gen4m/chips/common/fw_dl.c            |  8 ++++----
+ .../wlan_drv_gen4m/chips/common/pre_cal.c          |  4 ++--
+ .../connectivity/wlan_drv_gen4m/mgmt/scan.c        | 14 +++++++-------
+ .../wlan_drv_gen4m/nic/nic_cmd_event.c             |  2 +-
+ .../connectivity/wlan_drv_gen4m/nic/nic_rx.c       |  2 +-
+ .../wlan_drv_gen4m/os/linux/gl_cfg80211.c          |  8 ++++----
+ .../connectivity/wlan_drv_gen4m/os/linux/gl_init.c | 10 +++++-----
+ .../connectivity/wlan_drv_gen4m/os/linux/gl_kal.c  | 10 +++++-----
+ 8 files changed, 29 insertions(+), 29 deletions(-)
+
+diff --git a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/chips/common/fw_dl.c b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/chips/common/fw_dl.c
+index e8c2d044c..0975f27ff 100644
+--- a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/chips/common/fw_dl.c
++++ b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/chips/common/fw_dl.c
+@@ -2223,10 +2223,10 @@ uint32_t wlanConnacFormatDownload(IN struct ADAPTER
+ 	uint8_t ucPDA;
+ 	u_int8_t fgIsDynamicMemMap = FALSE;
+ 
+-	pr_info("CHOPIN-FWDL: ConnacFormatDownload eDlIdx=%d enter\n", eDlIdx);
++	pr_debug("CHOPIN-FWDL: ConnacFormatDownload eDlIdx=%d enter\n", eDlIdx);
+ 	kalFirmwareImageMapping(prAdapter->prGlueInfo, &prFwBuffer,
+ 				&u4FwSize, eDlIdx);
+-	pr_info("CHOPIN-FWDL: ConnacFormatDownload eDlIdx=%d buf=%px\n",
++	pr_debug("CHOPIN-FWDL: ConnacFormatDownload eDlIdx=%d buf=%px\n",
+ 		eDlIdx, prFwBuffer);
+ 	if (prFwBuffer == NULL) {
+ 		DBGLOG(INIT, WARN, "FW[%u] load error!\n", eDlIdx);
+@@ -2365,10 +2365,10 @@ uint32_t wlanDownloadFW(IN struct ADAPTER *prAdapter)
+ #endif
+ 
+ 	if (prFwDlOps->downloadFirmware) {
+-		pr_info("CHOPIN-FWDL: calling downloadFirmware N9\n");
++		pr_debug("CHOPIN-FWDL: calling downloadFirmware N9\n");
+ 		rStatus = prFwDlOps->downloadFirmware(prAdapter,
+ 						      IMG_DL_IDX_N9_FW);
+-		pr_info("CHOPIN-FWDL: downloadFirmware N9 ret=%u\n", rStatus);
++		pr_debug("CHOPIN-FWDL: downloadFirmware N9 ret=%u\n", rStatus);
+ 		if ((prChipInfo->is_support_cr4 || prChipInfo->is_support_wacpu)
+ 		    && rStatus == WLAN_STATUS_SUCCESS)
+ 			rStatus = prFwDlOps->downloadFirmware(prAdapter,
+diff --git a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/chips/common/pre_cal.c b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/chips/common/pre_cal.c
+index 2db2b282c..581fae655 100644
+--- a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/chips/common/pre_cal.c
++++ b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/chips/common/pre_cal.c
+@@ -839,11 +839,11 @@ int wlanPreCalPwrOn(void)
+ 		kalMsleep(100);
+ 		retryCount++;
+ 		if ((retryCount % 50) == 0)
+-			pr_info("CHOPIN-CAL: waiting for NVRAM (%d/%d)\n",
++			pr_debug("CHOPIN-CAL: waiting for NVRAM (%d/%d)\n",
+ 				retryCount, MAX_NVRAM_READY_COUNT);
+ 
+ 		if (retryCount > MAX_NVRAM_READY_COUNT) {
+-			pr_info("CHOPIN-CAL: NVRAM never appeared, skip pre-cal\n");
++			pr_debug("CHOPIN-CAL: NVRAM never appeared, skip pre-cal\n");
+ 			return CONNINFRA_CB_RET_CAL_FAIL_POWER_OFF;
+ 		}
+ 	}
+diff --git a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/mgmt/scan.c b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/mgmt/scan.c
+index f2b19af4d..4dc185bb8 100644
+--- a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/mgmt/scan.c
++++ b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/mgmt/scan.c
+@@ -1977,7 +1977,7 @@ struct BSS_DESC *scanAddToBssDesc(IN struct ADAPTER *prAdapter,
+ 
+ 	default:
+ 		log_dbg(SCN, WARN, "Skip unknown bss type(%u)\n", u2CapInfo);
+-		pr_info("CHOPIN-RX: drop unknown bss type cap=0x%04x\n",
++		pr_debug("CHOPIN-RX: drop unknown bss type cap=0x%04x\n",
+ 			u2CapInfo);
+ 		return NULL;
+ 	}
+@@ -2093,7 +2093,7 @@ struct BSS_DESC *scanAddToBssDesc(IN struct ADAPTER *prAdapter,
+ 		log_dbg(SCN, INFO, MACSTR "Band mismatch, HW band %d, DS chnl %d, HT chnl %d\n",
+ 		       MAC2STR(prWlanBeaconFrame->aucBSSID), eHwBand,
+ 		       ucIeDsChannelNum, ucIeHtChannelNum);
+-		pr_info("CHOPIN-RX: drop band mismatch hw=%d ds=%u ht=%u rxdch=%u\n",
++		pr_debug("CHOPIN-RX: drop band mismatch hw=%d ds=%u ht=%u rxdch=%u\n",
+ 			eHwBand, ucIeDsChannelNum, ucIeHtChannelNum,
+ 			prSwRfb->ucChnlNum);
+ 		return NULL;
+@@ -2108,7 +2108,7 @@ struct BSS_DESC *scanAddToBssDesc(IN struct ADAPTER *prAdapter,
+ 		fgIsValidSsid, fgIsValidSsid == TRUE ? &rSsid : NULL);
+ 
+ 	ucChnlNum = prSwRfb->ucChnlNum;
+-	pr_info_ratelimited("CHOPIN-RX: rxdch=%u dsch=%u htch=%u hwband=%u\n",
++	pr_debug_ratelimited("CHOPIN-RX: rxdch=%u dsch=%u htch=%u hwband=%u\n",
+ 			    prSwRfb->ucChnlNum, ucIeDsChannelNum,
+ 			    ucIeHtChannelNum, eHwBand);
+ #if (CFG_SUPPORT_WIFI_6G == 1)
+@@ -2165,7 +2165,7 @@ struct BSS_DESC *scanAddToBssDesc(IN struct ADAPTER *prAdapter,
+ 				MACSTR " failed\n",
+ 				MAC2STR((uint8_t *)
+ 				prWlanBeaconFrame->aucBSSID));
+-			pr_info("CHOPIN-RX: drop, BSS table full\n");
++			pr_debug("CHOPIN-RX: drop, BSS table full\n");
+ 			return NULL;
+ 
+ 		} while (FALSE);
+@@ -3412,7 +3412,7 @@ uint32_t scanProcessBeaconAndProbeResp(IN struct ADAPTER *prAdapter,
+ 
+ 	prScanInfo = &(prAdapter->rWifiVar.rScanInfo);
+ 
+-	pr_info_ratelimited("CHOPIN-RX: scan frame len=%u\n",
++	pr_debug_ratelimited("CHOPIN-RX: scan frame len=%u\n",
+ 			    prSwRfb->u2PacketLen);
+ 
+ 	/* 4 <0> Ignore invalid Beacon Frame */
+@@ -3444,7 +3444,7 @@ uint32_t scanProcessBeaconAndProbeResp(IN struct ADAPTER *prAdapter,
+ 	prAdapter->rWlanInfo.u4ScanDbgTimes1++;
+ 
+ 	if (!prBssDesc)
+-		pr_info_ratelimited("CHOPIN-RX: scanAddToBssDesc returned NULL\n");
++		pr_debug_ratelimited("CHOPIN-RX: scanAddToBssDesc returned NULL\n");
+ 
+ 	if (prBssDesc) {
+ 		/* Full2Partial: save channel info for later scan */
+@@ -4427,7 +4427,7 @@ void scanReportBss2Cfg80211(IN struct ADAPTER *prAdapter,
+ 			static int chopin_rpt_n;
+ 
+ 			if (chopin_rpt_n < 6) {
+-				pr_info("CHOPIN-RPT: ch=%u band=%d legal=%u ssidlen=%u\n",
++				pr_debug("CHOPIN-RPT: ch=%u band=%d legal=%u ssidlen=%u\n",
+ 					prBssDesc->ucChannelNum,
+ 					prBssDesc->eBand,
+ 					scanCheckBssIsLegal(prAdapter, prBssDesc),
+diff --git a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/nic/nic_cmd_event.c b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/nic/nic_cmd_event.c
+index 720674199..d0f4289de 100644
+--- a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/nic/nic_cmd_event.c
++++ b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/nic/nic_cmd_event.c
+@@ -3777,7 +3777,7 @@ void nicEventMicErrorInfo(IN struct ADAPTER *prAdapter,
+ void nicEventScanDone(IN struct ADAPTER *prAdapter,
+ 		      IN struct WIFI_EVENT *prEvent)
+ {
+-	pr_info("CHOPIN-SCN: EVENT_ID_SCAN_DONE\n");
++	pr_debug("CHOPIN-SCN: EVENT_ID_SCAN_DONE\n");
+ 	scnEventScanDone(prAdapter,
+ 			 (struct EVENT_SCAN_DONE *) (prEvent->aucBuffer), TRUE);
+ }
+diff --git a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/nic/nic_rx.c b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/nic/nic_rx.c
+index 589c107e9..82fda2778 100644
+--- a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/nic/nic_rx.c
++++ b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/nic/nic_rx.c
+@@ -1790,7 +1790,7 @@ void nicRxProcessDataPacket(IN struct ADAPTER *prAdapter,
+ 		int n = atomic_inc_return(&chopin_rx_cnt);
+ 
+ 		if (n <= 10 || (n % 200) == 0)
+-			pr_info("CHOPIN-RX: data packet #%d len=%u\n",
++			pr_debug("CHOPIN-RX: data packet #%d len=%u\n",
+ 				n, prSwRfb->u2PacketLen);
+ 	}
+ 
+diff --git a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/os/linux/gl_cfg80211.c b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/os/linux/gl_cfg80211.c
+index 41ed13795..62bc41fe4 100644
+--- a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/os/linux/gl_cfg80211.c
++++ b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/os/linux/gl_cfg80211.c
+@@ -1053,11 +1053,11 @@ int mtk_cfg80211_scan(struct wiphy *wiphy,
+ #endif
+ 	ucBssIndex = wlanGetBssIdx(request->wdev->netdev);
+ 	if (!IS_BSS_INDEX_AIS(prGlueInfo->prAdapter, ucBssIndex)) {
+-		pr_info("CHOPIN-SCN: %s is not an AIS BSS (idx %u)\n",
++		pr_debug("CHOPIN-SCN: %s is not an AIS BSS (idx %u)\n",
+ 			request->wdev->netdev->name, ucBssIndex);
+ 		return -EINVAL;
+ 	}
+-	pr_info("CHOPIN-SCN: req %s n_channels=%d n_ssids=%d flags=0x%x\n",
++	pr_debug("CHOPIN-SCN: req %s n_channels=%d n_ssids=%d flags=0x%x\n",
+ 		request->wdev->netdev->name, request->n_channels,
+ 		request->n_ssids, request->flags);
+ 
+@@ -1276,11 +1276,11 @@ int mtk_cfg80211_scan(struct wiphy *wiphy,
+ 		   sizeof(struct PARAM_SCAN_REQUEST_ADV), VIR_MEM_TYPE);
+ 	if (rStatus != WLAN_STATUS_SUCCESS) {
+ 		prGlueInfo->prScanRequest = NULL;
+-		pr_info("CHOPIN-SCN: wlanoidSetBssidListScanAdv failed 0x%x\n",
++		pr_debug("CHOPIN-SCN: wlanoidSetBssidListScanAdv failed 0x%x\n",
+ 			rStatus);
+ 		return -EINVAL;
+ 	}
+-	pr_info("CHOPIN-SCN: scan queued\n");
++	pr_debug("CHOPIN-SCN: scan queued\n");
+ 
+ 	return 0;
+ }
+diff --git a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/os/linux/gl_init.c b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/os/linux/gl_init.c
+index 6c09b3abc..df7fd14a1 100644
+--- a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/os/linux/gl_init.c
++++ b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/os/linux/gl_init.c
+@@ -2494,7 +2494,7 @@ static int wlanLoadNvramFirmware(struct device *dev)
+ 	kalMemZero(g_aucNvram_OnlyPreCal, sizeof(g_aucNvram_OnlyPreCal));
+ 	kalMemCopy(g_aucNvram, fw->data, fw->size);
+ 	g_NvramFsm = NVRAM_STATE_READY;
+-	pr_info("CHOPIN-NVRAM: loaded '%s', size=%zu, state=READY\n",
++	pr_debug("CHOPIN-NVRAM: loaded '%s', size=%zu, state=READY\n",
+ 		CHOPIN_WIFI_NVRAM_FW, fw->size);
+ 	release_firmware(fw);
+ 	return 0;
+@@ -2560,7 +2560,7 @@ static void wlan_nvram_deferred_poweron(struct work_struct *work)
+ 	int ret;
+ 
+ 	if (wlanNvramGetState() == NVRAM_STATE_READY) {
+-		pr_info("CHOPIN-NVRAM: already ready, powering on WiFi\n");
++		pr_debug("CHOPIN-NVRAM: already ready, powering on WiFi\n");
+ 		wlan_power_on_or_retry();
+ 		return;
+ 	}
+@@ -2580,7 +2580,7 @@ static void wlan_nvram_deferred_poweron(struct work_struct *work)
+ 		return;
+ 	}
+ 
+-	pr_info("CHOPIN-NVRAM: loaded after deferral, powering on WiFi\n");
++	pr_debug("CHOPIN-NVRAM: loaded after deferral, powering on WiFi\n");
+ 	wlan_power_on_or_retry();
+ }
+ 
+@@ -6076,11 +6076,11 @@ static int initWlan(void)
+ 
+ 	if (wlanNvramGetState() == NVRAM_STATE_READY) {
+ 		/* Blob was available at probe time: power on immediately. */
+-		pr_info("CHOPIN-NVRAM: ready, powering on WiFi\n");
++		pr_debug("CHOPIN-NVRAM: ready, powering on WiFi\n");
+ 		wlan_power_on_or_retry();
+ 	} else {
+ 		/* Defer until initramfs /init copies the blob from nvdata. */
+-		pr_info("CHOPIN-NVRAM: deferring WiFi power-on until blob appears\n");
++		pr_debug("CHOPIN-NVRAM: deferring WiFi power-on until blob appears\n");
+ 		wlan_schedule_deferred_poweron(prGlueInfo->prDev);
+ 	}
+ 
+diff --git a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/os/linux/gl_kal.c b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/os/linux/gl_kal.c
+index 4c7d9382e..a90e479b1 100644
+--- a/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/os/linux/gl_kal.c
++++ b/drivers/misc/mediatek/connectivity/wlan_drv_gen4m/os/linux/gl_kal.c
+@@ -346,7 +346,7 @@ uint32_t kalFirmwareOpen(IN struct GLUE_INFO *prGlueInfo,
+ 		ret = _kalRequestFirmware(&prGlueInfo->fw_entry,
+ 					  apucNameTable[ucNameIdx],
+ 					  prGlueInfo->prDev);
+-		pr_info("CHOPIN-FW: request '%s' ret=%d\n",
++		pr_debug("CHOPIN-FW: request '%s' ret=%d\n",
+ 			apucNameTable[ucNameIdx], ret);
+ 
+ 		if (ret) {
+@@ -5357,7 +5357,7 @@ void kalScanDone(IN struct GLUE_INFO *prGlueInfo, IN uint8_t ucBssIndex,
+ 	uint8_t fgAborted = (status != WLAN_STATUS_SUCCESS) ? TRUE : FALSE;
+ 	ASSERT(prGlueInfo);
+ 
+-	pr_info("CHOPIN-SCN: kalScanDone bss=%u status=0x%x aborted=%u list=%u\n",
++	pr_debug("CHOPIN-SCN: kalScanDone bss=%u status=0x%x aborted=%u list=%u\n",
+ 		ucBssIndex, status, fgAborted,
+ 		prGlueInfo->prAdapter->rWifiVar.rScanInfo.rBSSDescList.u4NumElem);
+ 
+@@ -6035,7 +6035,7 @@ void kalIndicateBssInfo(IN struct GLUE_INFO *prGlueInfo,
+ 							      KAL_BAND_5GHZ));
+ 	}
+ 
+-	pr_info_ratelimited("CHOPIN-RPT: indicate ch=%u band=%d wiphy=%px chan=%px reg=%u len=%u\n",
++	pr_debug_ratelimited("CHOPIN-RPT: indicate ch=%u band=%d wiphy=%px chan=%px reg=%u len=%u\n",
+ 			    ucChannelNum, eBand, wiphy, prChannel,
+ 			    prGlueInfo->fgIsRegistered, u4FrameLen);
+ 
+@@ -6072,11 +6072,11 @@ void kalIndicateBssInfo(IN struct GLUE_INFO *prGlueInfo,
+ 			/* ToDo:: DBGLOG */
+ 			DBGLOG(REQ, WARN,
+ 			       "cfg80211_inform_bss_frame() returned with NULL\n");
+-			pr_info_ratelimited("CHOPIN-RPT: inform_bss NULL fc=0x%04x len=%u\n",
++			pr_debug_ratelimited("CHOPIN-RPT: inform_bss NULL fc=0x%04x len=%u\n",
+ 					    prMgmtFrame->frame_control,
+ 					    u4FrameLen);
+ 		} else {
+-			pr_info_ratelimited("CHOPIN-RPT: inform_bss ok\n");
++			pr_debug_ratelimited("CHOPIN-RPT: inform_bss ok\n");
+ 			cfg80211_put_bss(wiphy, bss);
+ 		}
+ 	}
+-- 
+2.53.0
+

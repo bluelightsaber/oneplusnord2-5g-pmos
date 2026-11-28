@@ -9,12 +9,14 @@ _w() {
   ip4() { ip -4 -o addr show $1 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1; }
   eth=""; for i in $(ls /sys/class/net | grep -E '^(eth|enx|enp|usb[1-9])'); do a=$(ip4 $i); [ -n "$a" ] && eth="$eth $i=$a"; done
   dk=$(docker ps -q 2>/dev/null | wc -l); dka=$(docker ps -aq 2>/dev/null | wc -l)
+  ft=$(journalctl -k -b 0 -q -g "not confirmed" 2>/dev/null | wc -l)
   df1() { df -h "$1" 2>/dev/null | awk 'NR==2{print $3" / "$2" usados ("$5")"}'; }
   cat <<EOT
   OnePlus Nord 2 5G (denniz, MT6893) - servidor postmarketOS sin pantalla
   -----------------------------------------------------------------------
   kernel   $(uname -r)        encendido $(uptime | sed 's/.*up *//; s/, *[0-9]* user.*//')
   batería  ${b:-?}    temp. máx. $(( ${t:-0} / 1000 ))C    carga $(cut -d' ' -f1-3 /proc/loadavg)
+  térmica  reset por hardware a 117C, confirmado por los sensores ($ft disparos falsos ignorados en este arranque)
   red      wlan0=$(ip4 wlan0)${eth}  tailscale=$(ip4 tailscale0)
   /        $(df1 /)   (btrfs en 'super': solo el sistema)
   /data    $(df1 /data)   (btrfs en 'userdata': tus datos)
@@ -28,13 +30,15 @@ _w() {
   - ACTUALIZAR: 'sudo apk update && sudo apk upgrade' (paquetes postmarketOS/Alpine). apk NO actualiza el
     kernel: es nuestra imagen propia en las particiones boot/recovery (el kernel de apk en /boot no se usa).
   - Red: primero Wi-Fi; Ethernet por un hub USB-C como respaldo. Wi-Fi: 'nmtui', o
-    'nmcli dev wifi list' / 'sudo nmcli dev wifi connect SSID --ask'.
+    'nmcli dev wifi list' / 'sudo nmcli dev wifi connect SSID --ask'. Redes guardadas: 'nmcli connection'.
   - USB-C automático: hub/pendrive = host; PC = dispositivo (red USB, teléfono en 172.16.42.1).
   - Pantalla: btop en el panel; se apaga tras 1 h sin uso; una pulsación corta de Power la enciende.
-  - Botón Power: mantener 4 s = reinicio a recovery (imagen de rescate); ~15 s = reset por hardware.
-  - 'sudo reboot' tarda ~2 min (es normal ~90 s de pantalla negra en el bootloader).
-    'sudo systemctl reboot --reboot-argument=recovery' = imagen de rescate (rápido).
-    'poweroff' NO corta la corriente en este teléfono: mantén pulsado Power.
+  - PARTICIONES DEL KERNEL: 'recovery' = producción (todo arranque normal), 'boot' = kernel de pruebas
+    ('sudo systemctl reboot --reboot-argument=normal' lo arranca una vez; el siguiente reinicio vuelve a producción).
+  - 'sudo reboot' tarda ~1 min. Si el sistema se cuelga, el watchdog por hardware lo reinicia (~30 s).
+  - Botón Power: mantener 4 s = reinicio; ~15 s = reset por hardware.
+  - NO uses 'poweroff'/'shutdown': Linux se detiene pero no corta la corriente y el teléfono queda muerto
+    (también por remoto) hasta que alguien mantenga Power ~15 s. Para reiniciar en remoto: 'sudo reboot'.
   - La batería se mantiene entre el 45 y el 65 % (charge-limit.service) para uso 24/7 en el cargador.
   - Logs: 'journalctl -b' (persistentes; arranques anteriores: 'journalctl --list-boots').
 
